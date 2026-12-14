@@ -1,0 +1,153 @@
+// 通用控件：分组、行、开关、分段选择、输入框、按钮、标签片。
+import { h, icon, nextId } from './dom.js';
+
+/** 一组设置：标题（可省）+ 若干行 + 说明（可省）。 */
+export function group({ title, note, rows }) {
+    return h('section', { class: 'folio-group' },
+        title && h('h3', { class: 'folio-group-title', text: title }),
+        h('div', { class: 'folio-rows' }, rows),
+        note && h('p', { class: 'folio-note', text: note }),
+    );
+}
+
+/**
+ * 一行：左边文字，右边控件。stack 为 true 时控件放在文字下方。
+ * control 带 id 时，label 会指向它。
+ */
+export function row({ label, hint, control, stack = false }) {
+    const id = control?.id || null;
+    const labelEl = label && h(id ? 'label' : 'div', { class: 'folio-row-label', for: id },
+        h('span', { class: 'folio-row-title', text: label }),
+        hint && h('span', { class: 'folio-row-hint', text: hint }),
+    );
+    return h('div', { class: `folio-row${stack ? ' is-stack' : ''}` }, labelEl, control && h('div', { class: 'folio-row-control' }, control));
+}
+
+/** 开关。 */
+export function toggle({ checked, label, onChange }) {
+    const btn = h('button', {
+        type: 'button', class: 'folio-switch', role: 'switch', id: nextId('sw'),
+        'aria-checked': String(Boolean(checked)), 'aria-label': label,
+        onclick: () => {
+            const next = btn.getAttribute('aria-checked') !== 'true';
+            btn.setAttribute('aria-checked', String(next));
+            onChange?.(next);
+        },
+    }, h('span', { class: 'folio-switch-thumb' }));
+    return btn;
+}
+
+/** 分段选择（单选）。options: [{ value, label }] */
+export function segmented({ options, value, label, onChange }) {
+    const thumb = h('span', { class: 'folio-seg-thumb', 'aria-hidden': 'true' });
+    const root = h('div', { class: 'folio-seg', role: 'radiogroup', 'aria-label': label, style: `--n:${options.length}` }, thumb);
+    const buttons = options.map((opt, i) => h('button', {
+        type: 'button', class: 'folio-seg-item', role: 'radio', text: opt.label,
+        onclick: () => select(i, true),
+        onkeydown: (e) => {
+            const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+            if (!step) return;
+            e.preventDefault();
+            const next = (i + step + options.length) % options.length;
+            select(next, true);
+            buttons[next].focus();
+        },
+    }));
+    root.append(...buttons);
+
+    function select(index, notify) {
+        root.style.setProperty('--i', String(index));
+        buttons.forEach((b, i) => {
+            b.setAttribute('aria-checked', String(i === index));
+            b.tabIndex = i === index ? 0 : -1;
+        });
+        if (notify) onChange?.(options[index].value);
+    }
+    select(Math.max(0, options.findIndex((o) => o.value === value)), false);
+    return root;
+}
+
+/** 单行输入框。number 为 true 时只收数字。 */
+export function textField({ value = '', placeholder = '', number = false, password = false, label, onInput, wide = false }) {
+    return h('input', {
+        class: `folio-input${number ? ' is-number' : ''}${wide ? ' is-wide' : ''}`, id: nextId('in'),
+        type: password ? 'password' : 'text', inputmode: number ? 'numeric' : null,
+        autocomplete: 'off', spellcheck: 'false', 'aria-label': label,
+        value: String(value ?? ''), placeholder,
+        oninput: (e) => {
+            if (number) {
+                const clean = e.target.value.replace(/[^\d]/g, '');
+                if (clean !== e.target.value) e.target.value = clean;
+            }
+            onInput?.(e.target.value);
+        },
+    });
+}
+
+/** 多行输入框。 */
+export function textArea({ value = '', placeholder = '', label, rows = 4, onInput }) {
+    return h('textarea', {
+        class: 'folio-input is-area', id: nextId('ta'), rows, placeholder, 'aria-label': label,
+        value: String(value ?? ''), oninput: (e) => onInput?.(e.target.value),
+    });
+}
+
+/** 下拉选择。options: [{ value, label }] */
+export function selectField({ options, value, label, onChange }) {
+    const el = h('select', { class: 'folio-input is-select', id: nextId('sel'), 'aria-label': label, onchange: (e) => onChange?.(e.target.value) },
+        options.map((o) => h('option', { value: o.value, text: o.label })));
+    el.value = value;
+    return el;
+}
+
+/** 按钮。kind: primary | plain | danger */
+export function button({ label, kind = 'plain', iconName, onClick, disabled = false }) {
+    return h('button', { type: 'button', class: `folio-btn is-${kind}`, disabled, onclick: onClick },
+        iconName && icon(iconName), h('span', { text: label }));
+}
+
+/** 只有图标的按钮。 */
+export function iconButton({ iconName, label, onClick }) {
+    return h('button', { type: 'button', class: 'folio-iconbtn', 'aria-label': label, title: label, onclick: onClick }, icon(iconName));
+}
+
+/** 可点选的标签片。 */
+export function chip({ label, pressed, title, onToggle }) {
+    const el = h('button', {
+        type: 'button', class: 'folio-chip', 'aria-pressed': String(Boolean(pressed)), title: title || null, text: label,
+        onclick: () => {
+            const next = el.getAttribute('aria-pressed') !== 'true';
+            el.setAttribute('aria-pressed', String(next));
+            onToggle?.(next);
+        },
+    });
+    return el;
+}
+
+/** 单选行（整行可点，选中时右侧打勾）。用于较长的选项。 */
+export function optionRow({ title, desc, selected, multi = false, onSelect }) {
+    const el = h('button', {
+        type: 'button', class: 'folio-row folio-option', role: multi ? 'checkbox' : 'radio', 'aria-checked': String(Boolean(selected)),
+        onclick: () => onSelect?.(el),
+    },
+        h('span', { class: 'folio-row-label' },
+            h('span', { class: 'folio-row-title', text: title }),
+            desc && h('span', { class: 'folio-row-hint', text: desc })),
+        h('span', { class: 'folio-check' }, icon('fa-check')),
+    );
+    return el;
+}
+
+/** 进入下一层的行（右侧箭头，可带数量）。 */
+export function navRow({ title, value, onClick }) {
+    return h('button', { type: 'button', class: 'folio-row folio-nav', onclick: onClick },
+        h('span', { class: 'folio-row-label' }, h('span', { class: 'folio-row-title', text: title })),
+        h('span', { class: 'folio-nav-value' }, value && h('span', { text: value }), icon('fa-chevron-right')),
+    );
+}
+
+/** 行内的提示或报错。 */
+export function message(text, kind = 'info') {
+    return h('p', { class: `folio-message is-${kind}`, role: kind === 'error' ? 'alert' : null },
+        icon(kind === 'error' ? 'fa-circle-exclamation' : 'fa-circle-info'), h('span', { text }));
+}

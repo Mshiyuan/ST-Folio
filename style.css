@@ -1,0 +1,767 @@
+/* 叙事环 Folio
+   配色全部取自酒馆主题（见 src/ui/sheet.js 的 applyTheme），这里不写死颜色。
+   动效只动 transform 和 opacity；曲线和时长统一放在下面的变量里。 */
+
+.folio-sheet {
+    /* 动效 */
+    --folio-spring: cubic-bezier(0.16, 1, 0.3, 1);
+    --folio-spring-release: cubic-bezier(0.16, 1, 0.3, 1);
+    --folio-exit: cubic-bezier(0.4, 0, 1, 1);
+    --folio-enter-ms: 820ms;
+    --folio-exit-ms: 220ms;
+    --folio-press-ms: 90ms;
+    --folio-release-ms: 600ms;
+    --folio-stagger: 45ms;
+    --folio-from: translateY(28px) scale(0.94);
+    --folio-press: scale(0.95);
+
+    /* 颜色：applyTheme 会覆盖前四个 */
+    --folio-surface: rgb(23 23 23);
+    --folio-fg: rgb(220 220 210);
+    --folio-accent: rgb(225 138 36);
+    --folio-on-accent: rgb(23 23 23);
+    --folio-fill: color-mix(in srgb, var(--folio-fg) 7%, var(--folio-surface));
+    --folio-fill-2: color-mix(in srgb, var(--folio-fg) 14%, var(--folio-surface));
+    --folio-raised: color-mix(in srgb, var(--folio-fg) 26%, var(--folio-surface));
+    --folio-muted: color-mix(in srgb, var(--folio-fg) 66%, var(--folio-surface));
+    --folio-danger: color-mix(in srgb, rgb(235 87 87) 78%, var(--folio-fg));
+
+    /* 尺寸 */
+    --folio-pad: 16px;
+    --folio-radius: 16px;
+    --folio-radius-s: 10px;
+}
+
+/* 弹簧曲线：stiffness 170 / damping 18 / mass 1，各采样 37 个点（tools/spring.mjs 生成） */
+@supports (transition-timing-function: linear(0, 1)) {
+    .folio-sheet {
+        --folio-spring: linear(0, 0.0384, 0.1329, 0.2579, 0.3942, 0.5281, 0.6509, 0.7575, 0.8456, 0.9152, 0.9675, 1.0045, 1.0288, 1.0428, 1.049, 1.0496, 1.0465, 1.041, 1.0345, 1.0277, 1.0211, 1.0153, 1.0103, 1.0063, 1.0031, 1.0008, 0.9992, 0.9982, 0.9977, 0.9975, 0.9976, 0.9978, 0.9981, 0.9984, 0.9987, 0.9991, 1);
+        --folio-spring-release: linear(0, 0.0213, 0.0769, 0.1556, 0.2482, 0.3474, 0.4473, 0.5439, 0.6339, 0.7155, 0.7875, 0.8495, 0.9015, 0.944, 0.9778, 1.0038, 1.0228, 1.036, 1.0443, 1.0487, 1.0499, 1.0488, 1.046, 1.0421, 1.0374, 1.0325, 1.0275, 1.0227, 1.0182, 1.0141, 1.0105, 1.0075, 1.0049, 1.0028, 1.0011, 0.9998, 1);
+    }
+}
+
+/* ---------- 窗口 ---------- */
+
+dialog.folio-sheet {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--folio-fg);
+    overflow: hidden;
+    font-family: inherit;
+    /* 跟随酒馆字号，但不小于 14px，保证小字可读 */
+    font-size: max(14px, var(--mainFontSize, 15px));
+    line-height: 1.45;
+    text-align: left;
+}
+
+dialog.folio-sheet[open] {
+    display: grid;
+    place-items: center;
+}
+
+dialog.folio-sheet::backdrop {
+    background: transparent;
+}
+
+.folio-sheet *,
+.folio-sheet *::before,
+.folio-sheet *::after {
+    box-sizing: border-box;
+}
+
+.folio-sheet [hidden] {
+    display: none !important;
+}
+
+.folio-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgb(0 0 0 / 0.52);
+    opacity: 0;
+    transition: opacity var(--folio-exit-ms) var(--folio-exit);
+}
+
+.folio-panel {
+    position: relative;
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    width: min(560px, calc(100vw - 32px));
+    height: min(780px, calc(100dvh - 48px));
+    background: var(--folio-surface);
+    border-radius: 26px;
+    box-shadow: 0 28px 70px -18px rgb(0 0 0 / 0.55), 0 6px 18px -8px rgb(0 0 0 / 0.35);
+    overflow: hidden;
+    opacity: 0;
+    transform: var(--folio-from);
+    transition: transform var(--folio-exit-ms) var(--folio-exit), opacity var(--folio-exit-ms) var(--folio-exit);
+}
+
+.folio-sheet.is-open .folio-backdrop {
+    opacity: 1;
+    transition: opacity 320ms ease-out;
+}
+
+.folio-sheet.is-open .folio-panel {
+    opacity: 1;
+    transform: none;
+    transition: transform var(--folio-enter-ms) var(--folio-spring), opacity 320ms ease-out;
+}
+
+@media (max-width: 600px) {
+    .folio-panel {
+        width: 100vw;
+        height: 100dvh;
+        border-radius: 0;
+        box-shadow: none;
+    }
+}
+
+.folio-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 1.2em;
+    height: 1.2em;
+    flex: none;
+}
+
+.folio-icon > svg {
+    width: 100%;
+    height: 100%;
+}
+
+/* ---------- 标题栏、底栏 ---------- */
+
+.folio-head {
+    grid-row: 1;
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 12px 8px;
+    padding-top: max(14px, env(safe-area-inset-top));
+}
+
+.folio-head-side {
+    display: flex;
+    justify-content: flex-start;
+}
+
+.folio-head-side.is-end {
+    justify-content: flex-end;
+}
+
+.folio-head-text {
+    min-width: 0;
+    text-align: center;
+}
+
+.folio-sheet .folio-title {
+    margin: 0;
+    font-size: 1.18em;
+    font-weight: 650;
+    line-height: 1.25;
+    color: var(--folio-fg);
+    outline: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.folio-subtitle {
+    margin: 2px 0 0;
+    font-size: 0.86em;
+    color: var(--folio-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.folio-top {
+    grid-row: 2;
+    padding: 6px var(--folio-pad) 10px;
+}
+
+.folio-body {
+    grid-row: 3;
+    padding: 10px var(--folio-pad) 24px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--folio-fill-2) transparent;
+}
+
+.folio-body.is-leaving {
+    opacity: 0;
+    transition: opacity var(--folio-exit-ms) var(--folio-exit);
+}
+
+.folio-foot {
+    grid-row: 4;
+    display: flex;
+    gap: 10px;
+    padding: 12px var(--folio-pad);
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+    background: var(--folio-surface);
+}
+
+.folio-foot .folio-btn {
+    flex: 1 1 0;
+}
+
+/* ---------- 进度 ---------- */
+
+.folio-progress {
+    display: flex;
+    gap: 6px;
+}
+
+.folio-progress-dot {
+    flex: 1 1 0;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--folio-fill-2);
+}
+
+.folio-progress-dot.is-done {
+    background: var(--folio-accent);
+}
+
+/* ---------- 分组与行 ---------- */
+
+.folio-group {
+    margin: 0 0 26px;
+}
+
+.folio-group:last-child {
+    margin-bottom: 0;
+}
+
+.folio-sheet .folio-group-title {
+    margin: 0 var(--folio-pad) 8px;
+    font-size: 0.86em;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--folio-muted);
+}
+
+.folio-rows {
+    display: grid;
+    gap: 2px;
+    border-radius: var(--folio-radius);
+    overflow: hidden;
+}
+
+.folio-sheet .folio-note {
+    margin: 8px var(--folio-pad) 0;
+    font-size: 0.86em;
+    line-height: 1.5;
+    color: var(--folio-muted);
+}
+
+.folio-note.is-center {
+    text-align: center;
+}
+
+.folio-sheet .folio-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    width: 100%;
+    min-height: 54px;
+    margin: 0;
+    padding: 10px var(--folio-pad);
+    border: 0;
+    border-radius: 3px;
+    background: var(--folio-fill);
+    color: var(--folio-fg);
+    font: inherit;
+    text-align: left;
+}
+
+.folio-sheet .folio-row.is-stack {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+}
+
+.folio-row-label {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
+    margin: 0;
+    cursor: inherit;
+}
+
+.folio-row-title {
+    font-weight: 500;
+}
+
+.folio-row-hint {
+    font-size: 0.86em;
+    line-height: 1.45;
+    color: var(--folio-muted);
+}
+
+.folio-row-control {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.folio-row.is-stack > .folio-row-control {
+    justify-content: stretch;
+}
+
+.folio-row.is-stack > .folio-row-control > * {
+    flex: 1 1 auto;
+}
+
+.folio-value {
+    max-width: 18em;
+    color: var(--folio-muted);
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+.folio-inline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.folio-inline.is-fill > .folio-input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.folio-unit {
+    color: var(--folio-muted);
+}
+
+/* ---------- 按压反馈（按钮、标签片、可点的行共用） ---------- */
+
+.folio-btn,
+.folio-chip,
+.folio-iconbtn,
+.folio-seg-item,
+.folio-switch,
+.folio-option > *,
+.folio-nav > * {
+    transition: transform var(--folio-release-ms) var(--folio-spring-release);
+}
+
+.folio-btn:active,
+.folio-chip:active,
+.folio-iconbtn:active,
+.folio-seg-item:active,
+.folio-switch:active,
+.folio-option:active > *,
+.folio-nav:active > * {
+    transform: var(--folio-press);
+    transition: transform var(--folio-press-ms) ease-out;
+}
+
+.folio-sheet :is(.folio-btn, .folio-chip, .folio-iconbtn, .folio-seg-item, .folio-switch, .folio-option, .folio-nav, .folio-input):focus-visible {
+    outline: 2px solid var(--folio-accent);
+    outline-offset: 2px;
+}
+
+.folio-sheet .folio-row:is(.folio-option, .folio-nav):focus-visible {
+    outline-offset: -2px;
+}
+
+/* ---------- 按钮 ---------- */
+
+.folio-sheet .folio-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 48px;
+    margin: 0;
+    padding: 0 18px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--folio-fill-2);
+    color: var(--folio-fg);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.folio-sheet .folio-btn.is-primary {
+    background: var(--folio-accent);
+    color: var(--folio-on-accent);
+}
+
+.folio-sheet .folio-btn.is-danger {
+    color: var(--folio-danger);
+}
+
+.folio-sheet .folio-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.folio-sheet .folio-iconbtn {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--folio-fg);
+    font-size: 1.05em;
+    cursor: pointer;
+}
+
+.folio-sheet .folio-iconbtn::before {
+    content: "";
+    grid-area: 1 / 1;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: var(--folio-fill-2);
+}
+
+.folio-sheet .folio-iconbtn > .folio-icon {
+    grid-area: 1 / 1;
+    position: relative;
+}
+
+/* ---------- 开关 ---------- */
+
+.folio-sheet .folio-switch {
+    position: relative;
+    flex: none;
+    width: 52px;
+    height: 32px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 16px;
+    background: var(--folio-raised);
+    cursor: pointer;
+    overflow: hidden;
+}
+
+/* 开启时的底色放在一层伪元素上，用透明度切换 */
+.folio-switch::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--folio-accent);
+    opacity: 0;
+    transition: opacity var(--folio-exit-ms) var(--folio-exit);
+}
+
+.folio-switch[aria-checked="true"]::before {
+    opacity: 1;
+    transition: opacity 240ms ease-out;
+}
+
+.folio-switch-thumb {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: rgb(255 255 255);
+    box-shadow: 0 2px 6px rgb(0 0 0 / 0.28);
+    transition: transform var(--folio-release-ms) var(--folio-spring-release);
+}
+
+.folio-switch[aria-checked="true"] .folio-switch-thumb {
+    transform: translateX(20px);
+}
+
+/* ---------- 分段选择 ---------- */
+
+.folio-seg {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+    width: 100%;
+    padding: 3px;
+    border-radius: 12px;
+    background: var(--folio-fill-2);
+}
+
+.folio-seg-thumb {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 3px;
+    width: calc((100% - 6px) / var(--n));
+    border-radius: 9px;
+    background: var(--folio-raised);
+    box-shadow: 0 2px 8px -2px rgb(0 0 0 / 0.3);
+    transform: translateX(calc(var(--i, 0) * 100%));
+    transition: transform var(--folio-release-ms) var(--folio-spring-release);
+}
+
+.folio-sheet .folio-seg-item {
+    position: relative;
+    min-height: 38px;
+    margin: 0;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--folio-muted);
+    font: inherit;
+    font-size: 0.94em;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.folio-sheet .folio-seg-item[aria-checked="true"] {
+    color: var(--folio-fg);
+    font-weight: 600;
+}
+
+/* ---------- 输入框 ---------- */
+
+.folio-sheet .folio-input {
+    width: auto;
+    min-height: 40px;
+    margin: 0;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: var(--folio-radius-s);
+    /* 宿主主题常给输入框加带 !important 的底图和边框，这里要压过去 */
+    background: var(--folio-fill-2) !important;
+    border: 0 !important;
+    color: var(--folio-fg);
+    font: inherit;
+    line-height: 1.45;
+    box-shadow: none !important;
+    caret-color: var(--folio-accent);
+}
+
+.folio-sheet .folio-input::placeholder {
+    color: var(--folio-muted);
+    opacity: 1;
+}
+
+.folio-sheet .folio-input::selection {
+    background: color-mix(in srgb, var(--folio-accent) 45%, transparent);
+}
+
+.folio-sheet .folio-input.is-number {
+    width: 5.5em;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.folio-sheet .folio-input.is-wide,
+.folio-sheet .folio-input.is-area {
+    width: 100%;
+}
+
+.folio-sheet .folio-input.is-area {
+    display: block;
+    min-height: 5.5em;
+    resize: vertical;
+}
+
+.folio-sheet .folio-input.is-select {
+    max-width: 14em;
+    padding-right: 28px;
+    cursor: pointer;
+}
+
+.folio-search {
+    margin-bottom: 18px;
+}
+
+.folio-search .folio-input {
+    min-height: 44px;
+    border-radius: 12px;
+    background: var(--folio-fill) !important;
+}
+
+/* ---------- 可点的行 ---------- */
+
+.folio-sheet .folio-option,
+.folio-sheet .folio-nav {
+    cursor: pointer;
+}
+
+.folio-check {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--folio-accent);
+    color: var(--folio-on-accent);
+    font-size: 0.8em;
+    opacity: 0;
+}
+
+.folio-option[aria-checked="true"] .folio-check {
+    opacity: 1;
+}
+
+.folio-nav-value {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--folio-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.folio-nav-value .folio-icon {
+    font-size: 0.8em;
+}
+
+/* ---------- 标签片 ---------- */
+
+.folio-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 14px var(--folio-pad);
+    background: var(--folio-fill);
+    border-radius: 3px;
+}
+
+.folio-sheet .folio-chip {
+    position: relative;
+    min-height: 38px;
+    margin: 0;
+    padding: 6px 14px;
+    border: 0;
+    border-radius: 19px;
+    background: var(--folio-fill-2);
+    color: var(--folio-fg);
+    font: inherit;
+    font-size: 0.94em;
+    cursor: pointer;
+    text-align: left;
+}
+
+.folio-sheet .folio-chip[aria-pressed="true"] {
+    background: var(--folio-accent);
+    color: var(--folio-on-accent);
+    font-weight: 600;
+}
+
+/* ---------- 提示与空状态 ---------- */
+
+.folio-sheet .folio-message {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 0 0 18px;
+    padding: 12px var(--folio-pad);
+    border-radius: var(--folio-radius);
+    background: var(--folio-fill);
+    color: var(--folio-fg);
+    line-height: 1.5;
+}
+
+.folio-message .folio-icon {
+    flex: none;
+    margin-top: 0.28em;
+    color: var(--folio-muted);
+}
+
+.folio-message.is-error .folio-icon {
+    color: var(--folio-danger);
+}
+
+.folio-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    max-width: 26em;
+    margin: 0 auto;
+    padding: 56px 12px 24px;
+    text-align: center;
+}
+
+.folio-empty-icon {
+    margin-bottom: 10px;
+    font-size: 2.4em;
+    color: var(--folio-muted);
+}
+
+.folio-sheet .folio-empty-title {
+    margin: 0;
+    font-size: 1.1em;
+    font-weight: 650;
+}
+
+.folio-sheet .folio-empty-text {
+    margin: 0;
+    color: var(--folio-muted);
+    line-height: 1.55;
+}
+
+/* ---------- 进入动画 ---------- */
+
+@keyframes folio-enter {
+    from {
+        opacity: 0;
+        transform: var(--folio-from);
+    }
+}
+
+.folio-enter {
+    animation: folio-enter var(--folio-enter-ms) var(--folio-spring) backwards;
+    animation-delay: calc(var(--i, 0) * var(--folio-stagger));
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .folio-sheet {
+        --folio-enter-ms: 1ms;
+        --folio-exit-ms: 1ms;
+        --folio-press-ms: 1ms;
+        --folio-release-ms: 1ms;
+        --folio-stagger: 0ms;
+        --folio-from: none;
+        --folio-press: none;
+    }
+
+    .folio-switch[aria-checked="true"]::before,
+    .folio-sheet.is-open .folio-backdrop,
+    .folio-sheet.is-open .folio-panel {
+        transition-duration: 1ms;
+    }
+}
+
+/* ---------- 酒馆扩展设置页里的入口 ---------- */
+
+.folio-drawer-entry {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 0;
+}
