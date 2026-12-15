@@ -226,55 +226,6 @@ dialog.folio-sheet::backdrop {
 
 /* ---------- 进度 ---------- */
 
-/* 步骤条：每个按钮中间一条短横线，选中的那条由指示器盖住 */
-.folio-steps {
-    position: relative;
-    display: flex;
-    margin: 0 -6px;
-}
-
-.folio-sheet .folio-step {
-    position: relative;
-    flex: 1 1 0;
-    height: 32px;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    cursor: pointer;
-}
-
-.folio-step::before {
-    content: "";
-    position: absolute;
-    left: 6px;
-    right: 6px;
-    top: 50%;
-    height: 6px;
-    margin-top: -3px;
-    border-radius: 3px;
-    background: var(--folio-fill-2);
-    transition: transform var(--folio-release-ms) var(--folio-spring-release);
-}
-
-.folio-step:active::before {
-    transform: var(--folio-press);
-    transition: transform var(--folio-press-ms) ease-out;
-}
-
-/* 选中指示器：位置、宽高由脚本逐帧写入（拉伸吸附 + 弹性回弹） */
-.folio-ind {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 0;
-    height: 0;
-    background: var(--folio-accent);
-    pointer-events: none;
-    will-change: transform, width, height;
-}
-
 /* ---------- 分组与行 ---------- */
 
 .folio-group {
@@ -445,7 +396,7 @@ dialog.folio-sheet::backdrop {
     transition: transform var(--folio-press-ms) ease-out;
 }
 
-.folio-sheet :is(.folio-btn, .folio-chip, .folio-iconbtn, .folio-seg-item, .folio-step, .folio-switch, .folio-option, .folio-nav, .folio-input):focus-visible {
+.folio-sheet :is(.folio-btn, .folio-chip, .folio-iconbtn, .folio-seg-item, .folio-switch, .folio-option, .folio-nav, .folio-input):focus-visible {
     outline: 2px solid var(--folio-accent);
     outline-offset: 2px;
 }
@@ -572,14 +523,15 @@ dialog.folio-sheet::backdrop {
     display: grid;
     grid-template-columns: repeat(var(--n), minmax(0, 1fr));
     width: 100%;
-    /* 指示器左右各内缩 6px，上下也留 6px，四边间距一致 */
-    padding: 6px 0;
+    --seg-pad: 6px;
+    padding: var(--seg-pad) 0;
     border-radius: 25px;
     background: var(--folio-fill);
 }
 
 /* 放在行里的分段选择不带自己的底，行的色块就是它的底；左右外扩 6px，让指示器和行里的文字左对齐 */
 .folio-row .folio-seg {
+    --seg-pad: 0px;
     padding: 0;
     margin: 0 -6px;
     width: calc(100% + 12px);
@@ -589,6 +541,26 @@ dialog.folio-sheet::backdrop {
 .folio-row.is-bare .folio-seg {
     margin: 0;
     width: 100%;
+}
+
+/* 滑块占一格宽，里面的色块左右各内缩 6px；只用 transform 移动 */
+.folio-seg-thumb {
+    position: absolute;
+    top: var(--seg-pad);
+    bottom: var(--seg-pad);
+    left: 0;
+    width: calc(100% / var(--n));
+    transform: translateX(calc(var(--i, 0) * 100%));
+    transition: transform var(--folio-release-ms) var(--folio-spring-release);
+    pointer-events: none;
+}
+
+.folio-seg-thumb::before {
+    content: "";
+    position: absolute;
+    inset: 0 6px;
+    border-radius: 19px;
+    background: var(--folio-accent);
 }
 
 .folio-sheet .folio-seg-item {
@@ -705,6 +677,13 @@ dialog.folio-sheet::backdrop {
     gap: 10px;
     color: var(--folio-muted);
     font-variant-numeric: tabular-nums;
+}
+
+.folio-nav-value > span:first-child {
+    max-width: 13em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .folio-nav-value .folio-icon {
@@ -896,12 +875,7 @@ dialog.folio-sheet::backdrop {
     }
 }
 
-/* ---------- 指示器的层次与文字变色 ---------- */
-
-/* 步骤条里指示器盖在短横线上面；分段选择里指示器垫在文字下面 */
-.folio-steps > .folio-ind {
-    z-index: 1;
-}
+/* ---------- 分段选择的文字变色 ---------- */
 
 .folio-sheet .folio-seg-item {
     transition: transform var(--folio-release-ms) var(--folio-spring-release), color var(--folio-exit-ms) ease-out;

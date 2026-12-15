@@ -1,6 +1,6 @@
 // 通用控件：分组、行、开关、分段选择、输入框、按钮、标签片。
 import { h, icon, nextId } from './dom.js';
-import { createIndicator, expand, collapse } from './motion.js';
+import { expand, collapse } from './motion.js';
 
 /** 一组设置：标题（可省）+ 若干行 + 说明（可省）。 */
 export function group({ title, note, rows }) {
@@ -73,8 +73,8 @@ export function toggle({ checked, label, onChange }) {
 
 /** 分段选择（单选）。options: [{ value, label }] */
 export function segmented({ options, value, label, onChange }) {
-    const root = h('div', { class: 'folio-seg', role: 'radiogroup', 'aria-label': label, style: `--n:${options.length}` });
-    const indicator = createIndicator(root);
+    const root = h('div', { class: 'folio-seg', role: 'radiogroup', 'aria-label': label, style: `--n:${options.length}` },
+        h('span', { class: 'folio-seg-thumb', 'aria-hidden': 'true' }));
     const buttons = options.map((opt, i) => h('button', {
         type: 'button', class: 'folio-seg-item', role: 'radio', text: opt.label,
         onclick: () => select(i, true),
@@ -90,7 +90,7 @@ export function segmented({ options, value, label, onChange }) {
     root.append(...buttons);
 
     function select(index, notify) {
-        indicator.moveTo(buttons[index], notify);
+        root.style.setProperty('--i', String(index));
         buttons.forEach((b, i) => {
             b.setAttribute('aria-checked', String(i === index));
             b.tabIndex = i === index ? 0 : -1;

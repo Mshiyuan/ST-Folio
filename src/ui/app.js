@@ -1,11 +1,10 @@
 // 「叙事环」窗口的外壳：标题栏、内容区、底栏，以及首页和设置页。
 import { h, append, stagger, reveal, icon } from './dom.js';
 import { openSheet } from './sheet.js';
-import { group, row, toggle, segmented, textField, selectField, button, iconButton, message } from './controls.js';
+import { group, row, toggle, segmented, textField, selectField, button, iconButton, navRow, message } from './controls.js';
 import { getSettings, saveSettings } from '../settings.js';
-import { hasChat, peekChatState, getChatState, saveChatState, defaultChatState, normalizeBudget } from '../chatState.js';
-import { summarize } from './summary.js';
-import { startWizard } from './wizard.js';
+import { hasChat, peekChatState, getChatState, saveChatState } from '../chatState.js';
+import { getStore, storyRows } from './setup.js';
 import { swapPage } from './motion.js';
 
 /** 打开窗口。tab: chat | settings */
@@ -85,7 +84,7 @@ function createShell(panel, sheet) {
 /* ---------- 首页 ---------- */
 
 function showHome(shell, tab = 'chat', opts) {
-    // 两个标签页共用同一条标签栏，切换时指示器连续滑过去
+    // 两个标签页共用同一条标签栏，切换时滑块连续滑过去
     if (!shell.homeTabs || (!opts?.fromTabs && shell.homeTab !== tab)) {
         shell.homeTabs = segmented({
             label: '页面',
@@ -95,7 +94,7 @@ function showHome(shell, tab = 'chat', opts) {
         });
     }
     shell.homeTab = tab;
-    const view = tab === 'settings' ? settingsView() : chatView(shell);
+    const view = tab === 'settings' ? settingsView(shell) : chatView(shell);
     shell.setView({ title: '叙事环', top: shell.homeTabs, ...view }, opts);
 }
 
@@ -106,6 +105,7 @@ function emptyState(iconName, title, text) {
         h('p', { class: 'folio-empty-text', text }));
 }
 
+/** 「本聊天」页：设定列表。每一行点进去修改；未启用时底部是「启用」，已启用时是「停用」。 */
 function chatView(shell) {
     const ctx = SillyTavern.getContext();
     if (ctx.groupId) {
@@ -115,100 +115,93 @@ function chatView(shell) {
         return { body: [emptyState('fa-book-open', '未打开聊天', '先打开一个角色的聊天，再启用叙事环。')] };
     }
 
-    const state = peekChatState();
-    const character = ctx.characters?.[ctx.characterId];
-    const greetingCount = 1 + (character?.data?.alternate_greetings?.length || 0);
+    const store = getStore(shell);
+    const home = (dir = 0) => showHome(shell, 'chat', { dir });
+    const rows = storyRows(shell, home);
 
-    if (state.status === 'off') {
+    if (!store.enabled) {
         return {
             body: [
-                emptyState('fa-book-open', '本聊天未启用',
-                    '启用后，由 AI 规划大纲与伏笔，在设定楼层内把故事写完。快速开始只填楼层数，其余用默认值；详细设定可逐项调整。'),
+                message('本聊天未启用。下列各项均有默认值，可直接启用，也可逐项修改后启用。启用后由 AI 规划大纲与伏笔，在设定楼层内完结。'),
+                ...rows,
             ],
-            foot: [
-                button({ label: '详细设定', onClick: () => startWizard(shell, (dir = -1) => showHome(shell, 'chat', { dir })) }),
-                button({ label: '快速开始', kind: 'primary', onClick: () => quickStart(shell) }),
-            ],
+            foot: [button({
+                label: '启用',
+                kind: 'primary',
+                onClick: async () => {
+                    const state = getChatState();
+                    state.config = structuredClone(store.config);
+                    state.status = 'setup';
+                    state.startFloor = store.midway ? ctx.chat.length : 0;
+                    await saveChatState();
+                    shell.draft = null;
+                    home();
+                },
+            })],
         };
     }
 
-    const items = summarize(state.config, { greetingCount });
+    const state = peekChatState();
     return {
         body: [
-            message('设定已保存。人物档案与大纲生成尚未开放。'),
-            group({
-                title: '本聊天的设定',
-                rows: items.map((it) => row({ label: it.label, control: h('span', { class: 'folio-value', text: it.value }) })),
-                note: state.startFloor ? `从 #${state.startFloor} 楼开始规划，此前楼层作为前言。` : null,
-            }),
+            message(`已启用${state.startFloor ? `，从 #${state.startFloor} 楼开始规划，此前楼层作为前言` : ''}。人物档案与大纲生成尚未开放。`),
+            ...rows,
         ],
-        foot: [
-            button({
-                label: '停用',
-                kind: 'danger',
-                onClick: async () => {
-                    getChatState().status = 'off';
-                    await saveChatState();
-                    showHome(shell, 'chat');
-                },
+        foot: [button({
+            label: '停用',
+            kind: 'danger',
+            onClick: async () => {
+                const live = getChatState();
+                live.status = 'off';
+                await saveChatState();
+                shell.draft = null;
+                home();
+            },
+        })],
+    };
+}
+
+/* ---------- 设置页（全局）：按类别分成子页，改动即保存 ---------- */
+
+const SLOT_MODE = { current: '跟随酒馆', profile: '连接配置', custom: '自填 API' };
+const END_MARKER = { fin: 'fin.', zh: '——正文完——' };
+
+function settingsView(shell) {
+    const s = getSettings();
+    const open = (title, build) => () => shell.setView({
+        title,
+        onBack: () => showHome(shell, 'settings', { dir: -1 }),
+        body: build(s),
+    }, { dir: 1 });
+    return {
+        body: [
+            group({
+                title: '模型',
+                rows: [
+                    navRow({ title: '规划用模型', value: SLOT_MODE[s.planner.mode], onClick: open('规划用模型', () => slotBody('规划用模型', '用于人物档案、大纲和重新规划。', s.planner)) }),
+                    navRow({ title: '检查用模型', value: SLOT_MODE[s.checker.mode], onClick: open('检查用模型', () => slotBody('检查用模型', '用于定期检查进度和生成剧情选项。', s.checker)) }),
+                ],
             }),
-            button({ label: '修改设定', kind: 'primary', onClick: () => startWizard(shell, (dir = -1) => showHome(shell, 'chat', { dir })) }),
+            group({
+                title: '故事推进',
+                rows: [
+                    navRow({ title: '进度检查', value: `每 ${s.checkInterval} 楼`, onClick: open('进度检查', checkBody) }),
+                    navRow({ title: '剧情选项', value: s.options.enabled ? '开启' : '关闭', onClick: open('剧情选项', optionsBody) }),
+                    navRow({ title: '完结', value: s.endMarker.type === 'custom' ? (s.endMarker.custom || '自定义') : END_MARKER[s.endMarker.type], onClick: open('完结', finishBody) }),
+                ],
+            }),
+            group({
+                title: '界面',
+                rows: [
+                    navRow({ title: '页面切换', value: s.ui.pageMotion === 'slide' ? '平滑滑动' : '依次弹入', onClick: open('页面切换', motionBody) }),
+                ],
+            }),
         ],
     };
 }
 
-/* ---------- 快速开始：只填楼层数，其余用默认值 ---------- */
-
-function quickStart(shell) {
-    const ctx = SillyTavern.getContext();
-    const midway = ctx.chat.length > 1;
-    const config = defaultChatState().config;
-    if (midway) config.opening.mode = 'keep';
-    let target = String(config.budget.target);
-    const errorSlot = h('div', { class: 'folio-slot' });
-    const back = () => showHome(shell, 'chat', { dir: -1 });
-
-    async function save() {
-        const res = normalizeBudget({ target, flex: false });
-        if (!res.ok) {
-            errorSlot.replaceChildren(stagger([message(res.error, 'error')])[0]);
-            return;
-        }
-        const state = getChatState();
-        state.config = { ...config, budget: res.budget };
-        state.status = 'setup';
-        state.startFloor = midway ? ctx.chat.length : 0;
-        await saveChatState();
-        showHome(shell, 'chat', { dir: 1 });
-    }
-
-    const items = summarize(config, { greetingCount: 1 }).filter((it) => it.label !== '楼层');
-    shell.setView({
-        title: '快速开始',
-        onBack: back,
-        body: [
-            errorSlot,
-            group({
-                title: '楼层预算',
-                note: midway
-                    ? `当前聊天已有 ${ctx.chat.length} 条消息，它们作为前言。楼层从 #${ctx.chat.length} 楼起算，用户和 AI 的消息都计入。`
-                    : '用户和 AI 的消息都计入。',
-                rows: [row({ label: '楼层数', control: textField({ label: '楼层数', number: true, value: target, onInput: (v) => { target = v; errorSlot.replaceChildren(); } }) })],
-            }),
-            group({
-                title: '其余用默认值',
-                note: '保存后可在「修改设定」里逐项调整。',
-                rows: items.map((it) => row({ label: it.label, control: h('span', { class: 'folio-value', text: it.value }) })),
-            }),
-        ],
-        foot: [button({ label: '保存设定', kind: 'primary', onClick: save })],
-    }, { dir: 1 });
-}
-
-/* ---------- 设置页（全局） ---------- */
-
-/** 一个模型槽位的设置组。 */
-function slotGroup(title, note, slot) {
+/** 一个模型槽位的子页内容。 */
+function slotBody(title, note, slot) {
     const ctx = SillyTavern.getContext();
     const profiles = ctx.extensionSettings?.connectionManager?.profiles || [];
     const profileOptions = profiles.length
@@ -218,122 +211,134 @@ function slotGroup(title, note, slot) {
         profileOptions.unshift({ value: '', label: '请选择' });
     }
 
-    const profileRow = row({
-        label: '连接配置',
-        control: selectField({ label: `${title}的连接配置`, options: profileOptions, value: slot.profileId || '', onChange: (v) => { slot.profileId = v; saveSettings(); } }),
+    const profileGroup = group({
+        title: '连接配置',
+        note: '使用酒馆「连接配置」里保存的一项。',
+        rows: [row({ label: '连接配置', control: selectField({ label: `${title}的连接配置`, options: profileOptions, value: slot.profileId || '', onChange: (v) => { slot.profileId = v; saveSettings(); } }) })],
     });
-    const urlRow = row({ label: '接口地址', stack: true, control: textField({ label: '接口地址', wide: true, value: slot.custom.url, placeholder: 'https://example.com/v1', onInput: (v) => { slot.custom.url = v.trim(); saveSettings(); } }) });
-    const keyRow = row({ label: '密钥', stack: true, control: textField({ label: '密钥', wide: true, password: true, value: slot.custom.key, placeholder: 'sk-…', onInput: (v) => { slot.custom.key = v.trim(); saveSettings(); } }) });
-    const modelRow = row({ label: '模型', stack: true, control: textField({ label: '模型', wide: true, value: slot.custom.model, placeholder: '模型名称', onInput: (v) => { slot.custom.model = v.trim(); saveSettings(); } }) });
-
-    const sync = () => {
-        reveal(profileRow, slot.mode === 'profile');
-        for (const r of [urlRow, keyRow, modelRow]) reveal(r, slot.mode === 'custom');
-    };
-    const mode = row({
-        stack: true,
-        control: segmented({
-            label: `${title}的来源`,
-            options: [{ value: 'current', label: '跟随酒馆' }, { value: 'profile', label: '连接配置' }, { value: 'custom', label: '自填 API' }],
-            value: slot.mode,
-            onChange: (v) => { slot.mode = v; saveSettings(); sync(); },
+    const customGroup = group({
+        title: '自填 API',
+        note: '兼容 OpenAI 格式的接口。密钥保存在酒馆的设置文件里。',
+        rows: [
+            row({ label: '接口地址', stack: true, control: textField({ label: '接口地址', wide: true, value: slot.custom.url, placeholder: 'https://example.com/v1', onInput: (v) => { slot.custom.url = v.trim(); saveSettings(); } }) }),
+            row({ label: '密钥', stack: true, control: textField({ label: '密钥', wide: true, password: true, value: slot.custom.key, placeholder: 'sk-…', onInput: (v) => { slot.custom.key = v.trim(); saveSettings(); } }) }),
+            row({ label: '模型', stack: true, control: textField({ label: '模型', wide: true, value: slot.custom.model, placeholder: '模型名称', onInput: (v) => { slot.custom.model = v.trim(); saveSettings(); } }) }),
+        ],
+    });
+    profileGroup.hidden = slot.mode !== 'profile';
+    customGroup.hidden = slot.mode !== 'custom';
+    return [
+        group({
+            title: '来源',
+            note,
+            rows: [row({
+                stack: true,
+                control: segmented({
+                    label: `${title}的来源`,
+                    options: Object.entries(SLOT_MODE).map(([value, label]) => ({ value, label })),
+                    value: slot.mode,
+                    onChange: (v) => { slot.mode = v; saveSettings(); reveal(profileGroup, v === 'profile'); reveal(customGroup, v === 'custom'); },
+                }),
+            })],
         }),
-    });
-    profileRow.hidden = slot.mode !== 'profile';
-    for (const r of [urlRow, keyRow, modelRow]) r.hidden = slot.mode !== 'custom';
-    return group({ title, note, rows: [mode, profileRow, urlRow, keyRow, modelRow] });
+        profileGroup,
+        customGroup,
+    ];
 }
 
-function settingsView() {
-    const s = getSettings();
-
-    const optionSource = row({
-        label: '生成方式',
-        stack: true,
-        control: segmented({
-            label: '剧情选项的生成方式',
-            options: [{ value: 'checker', label: '检查用模型生成' }, { value: 'main', label: '主模型附在正文后' }],
-            value: s.options.source,
-            onChange: (v) => { s.options.source = v; saveSettings(); },
+function checkBody(s) {
+    return [
+        group({
+            title: '检查间隔',
+            note: '每隔这么多楼，由检查用模型核对一次剧情进度与大纲的偏离。',
+            rows: [row({
+                label: '检查间隔',
+                control: h('div', { class: 'folio-inline' },
+                    textField({ label: '检查间隔', number: true, value: s.checkInterval, onInput: (v) => { const n = Number(v); if (Number.isInteger(n) && n >= 1) { s.checkInterval = n; saveSettings(); } } }),
+                    h('span', { class: 'folio-unit', text: '楼' })),
+            })],
         }),
-    });
-    optionSource.hidden = !s.options.enabled;
+        group({
+            title: '严重偏离时',
+            note: '仅单结局模式。提示用户：暂停并询问如何处理。自动调整：直接重新规划后续大纲。',
+            rows: [row({
+                stack: true,
+                control: segmented({
+                    label: '严重偏离时的处理',
+                    options: [{ value: 'ask', label: '提示用户' }, { value: 'auto', label: '自动调整' }],
+                    value: s.severeDeviation,
+                    onChange: (v) => { s.severeDeviation = v; saveSettings(); },
+                }),
+            })],
+        }),
+    ];
+}
 
-    const customMarker = row({
-        label: '自定义标记',
-        control: textField({ label: '自定义结尾标记', value: s.endMarker.custom, placeholder: '例如：全文完', onInput: (v) => { s.endMarker.custom = v; saveSettings(); } }),
+function optionsBody(s) {
+    const source = group({
+        title: '生成方式',
+        note: '检查用模型生成：正文之后另发一次请求。主模型附在正文后：随正文一起生成，不另发请求。',
+        rows: [row({
+            stack: true,
+            control: segmented({
+                label: '剧情选项的生成方式',
+                options: [{ value: 'checker', label: '检查用模型生成' }, { value: 'main', label: '主模型附在正文后' }],
+                value: s.options.source,
+                onChange: (v) => { s.options.source = v; saveSettings(); },
+            }),
+        })],
     });
-    customMarker.hidden = s.endMarker.type !== 'custom';
+    source.hidden = !s.options.enabled;
+    return [
+        group({
+            note: '每楼正文后给出五个走向，供用户选作下一条回复。',
+            rows: [row({ label: '显示剧情选项', control: toggle({ label: '显示剧情选项', checked: s.options.enabled, onChange: (v) => { s.options.enabled = v; saveSettings(); reveal(source, v); } }) })],
+        }),
+        source,
+    ];
+}
 
-    return {
-        body: [
-            slotGroup('规划用模型', '用于人物档案、大纲和重新规划。', s.planner),
-            slotGroup('检查用模型', '用于定期检查进度和生成剧情选项。自填的密钥保存在酒馆的设置文件里。', s.checker),
-            group({
-                title: '推进',
-                rows: [
-                    row({
-                        label: '检查间隔',
-                        hint: '每隔几楼检查一次进度',
-                        control: h('div', { class: 'folio-inline' },
-                            textField({ label: '检查间隔', number: true, value: s.checkInterval, onInput: (v) => { const n = Number(v); if (Number.isInteger(n) && n >= 1) { s.checkInterval = n; saveSettings(); } } }),
-                            h('span', { class: 'folio-unit', text: '楼' })),
-                    }),
-                    row({
-                        label: '严重偏离时',
-                        hint: '仅单结局模式',
-                        stack: true,
-                        control: segmented({
-                            label: '严重偏离时的处理',
-                            options: [{ value: 'ask', label: '提示用户' }, { value: 'auto', label: '自动调整' }],
-                            value: s.severeDeviation,
-                            onChange: (v) => { s.severeDeviation = v; saveSettings(); },
-                        }),
-                    }),
-                ],
-            }),
-            group({
-                title: '剧情选项',
-                note: '每楼正文后给出五个走向，作为用户的下一条回复。',
-                rows: [
-                    row({ label: '显示剧情选项', control: toggle({ label: '显示剧情选项', checked: s.options.enabled, onChange: (v) => { s.options.enabled = v; saveSettings(); reveal(optionSource, v); } }) }),
-                    optionSource,
-                ],
-            }),
-            group({
-                title: '结局',
-                rows: [
-                    row({
+function finishBody(s) {
+    const custom = row({ stack: true, control: textField({ label: '自定义结尾标记', wide: true, value: s.endMarker.custom, placeholder: '自定义标记，例如：全文完', onInput: (v) => { s.endMarker.custom = v; saveSettings(); } }) });
+    custom.hidden = s.endMarker.type !== 'custom';
+    return [
+        group({
+            title: '结尾标记',
+            note: '完结时附在正文最后一行。',
+            rows: [
+                row({
+                    stack: true,
+                    control: segmented({
                         label: '结尾标记',
-                        stack: true,
-                        control: segmented({
-                            label: '结尾标记',
-                            options: [{ value: 'fin', label: 'fin.' }, { value: 'zh', label: '——正文完——' }, { value: 'custom', label: '自定义' }],
-                            value: s.endMarker.type,
-                            onChange: (v) => { s.endMarker.type = v; saveSettings(); reveal(customMarker, v === 'custom'); },
-                        }),
+                        options: [{ value: 'fin', label: 'fin.' }, { value: 'zh', label: '——正文完——' }, { value: 'custom', label: '自定义' }],
+                        value: s.endMarker.type,
+                        onChange: (v) => { s.endMarker.type = v; saveSettings(); reveal(custom, v === 'custom'); },
                     }),
-                    customMarker,
-                    row({ label: '成就音效', hint: '多结局模式达成结局时播放', control: toggle({ label: '成就音效', checked: s.achievementSound, onChange: (v) => { s.achievementSound = v; saveSettings(); } }) }),
-                ],
+                }),
+                custom,
+            ],
+        }),
+        group({
+            title: '成就',
+            note: '多结局模式下，达成一个结局时弹出成就提示。',
+            rows: [row({ label: '成就音效', control: toggle({ label: '成就音效', checked: s.achievementSound, onChange: (v) => { s.achievementSound = v; saveSettings(); } }) })],
+        }),
+    ];
+}
+
+function motionBody(s) {
+    return [group({
+        note: '平滑滑动：两页并排滑过。依次弹入：旧页淡出，新页内容逐项弹入。',
+        rows: [row({
+            stack: true,
+            control: segmented({
+                label: '页面切换的动效',
+                options: [{ value: 'slide', label: '平滑滑动' }, { value: 'spring', label: '依次弹入' }],
+                value: s.ui.pageMotion,
+                onChange: (v) => { s.ui.pageMotion = v; saveSettings(); },
             }),
-            group({
-                title: '界面',
-                rows: [
-                    row({
-                        label: '页面切换',
-                        stack: true,
-                        control: segmented({
-                            label: '页面切换的动效',
-                            options: [{ value: 'slide', label: '平滑滑动' }, { value: 'spring', label: '依次弹入' }],
-                            value: s.ui.pageMotion,
-                            onChange: (v) => { s.ui.pageMotion = v; saveSettings(); },
-                        }),
-                    }),
-                ],
-            }),
-        ],
-    };
+        })],
+    })];
 }
 
 export { showHome };

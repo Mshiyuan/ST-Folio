@@ -1,13 +1,15 @@
 // 冒烟：扩展能加载、窗口能打开、各页截图。
 // 用法：node tests/ui/smoke.mjs [mobile] [light]
-// light：临时把页面上的主题变量换成一套浅色配色（只改这一次打开的页面，不动酒馆设置），看换主题后的样子。
+// light：临时把页面上的主题变量换成一套浅色配色（只改这一次打开的页面，不动酒馆设置）。
 import { launch, openTavern, openTestCharacter, openFolio, settle, shot, OUT } from './lib.mjs';
 
 const mobile = process.argv.includes('mobile');
 const light = process.argv.includes('light');
 const tag = (mobile ? 'm' : 'd') + (light ? 'L' : '');
 const { browser, page, errors } = await launch({ mobile });
-const step = async (n) => { await page.locator('.folio-step').nth(n - 1).click(); await settle(page); };
+const live = (sel) => page.locator(`.folio-page:last-child ${sel}`);
+const enter = async (name) => { await live('.folio-nav').filter({ hasText: name }).first().click(); await settle(page); };
+const back = async () => { await page.locator('.folio-head-side .folio-iconbtn').first().click(); await settle(page); };
 try {
     await openTavern(page);
     if (light) {
@@ -21,41 +23,20 @@ try {
     await openTestCharacter(page);
     await openFolio(page);
     await shot(page, `${tag}-01-home`);
-
+    let n = 2;
+    for (const name of ['开场白', '楼层', '结局', '风格标签', '用户人设']) {
+        await enter(name);
+        await shot(page, `${tag}-0${n++}-${name}`);
+        await back();
+    }
     await page.click('.folio-top .folio-seg-item:nth-of-type(2)');
     await settle(page);
-    await shot(page, `${tag}-02-settings`);
-    await page.evaluate(() => { document.querySelector('.folio-page').scrollTop = 99999; });
-    await page.waitForTimeout(200);
-    await shot(page, `${tag}-03-settings-bottom`);
-
-    await page.click('.folio-top .folio-seg-item:nth-of-type(1)');
-    await settle(page);
-    await page.locator('.folio-foot .folio-btn', { hasText: '快速开始' }).click();
-    await settle(page);
-    await shot(page, `${tag}-04-quick`);
-    await page.locator('.folio-head-side .folio-iconbtn').first().click();
-    await settle(page);
-    await page.locator('.folio-foot .folio-btn', { hasText: '详细设定' }).click();
-    await settle(page);
-    await shot(page, `${tag}-05-step1`);
-    await step(2);
-    await page.locator('.folio-row', { hasText: '弹性结局' }).locator('.folio-switch').click();
-    await settle(page, 900);
-    await shot(page, `${tag}-06-step2`);
-    await step(3);
-    await page.locator('.folio-acc-head', { hasText: '作品定位' }).click();
-    await settle(page);
-    await shot(page, `${tag}-07-step3-open`);
-    await page.locator('.folio-acc .is-add').first().click();
-    await settle(page, 900);
-    await shot(page, `${tag}-08-step3-add`);
-    await step(4);
-    await shot(page, `${tag}-09-step4`);
-    await step(5);
-    await shot(page, `${tag}-10-step5`);
-    await step(6);
-    await shot(page, `${tag}-11-step6`);
+    await shot(page, `${tag}-07-settings`);
+    for (const name of ['规划用模型', '进度检查', '剧情选项', '完结', '页面切换']) {
+        await enter(name);
+        await shot(page, `${tag}-${String(n++).padStart(2, '0')}-${name}`);
+        await back();
+    }
 } finally {
     console.log(errors.length ? `错误:\n${errors.join('\n')}` : '无脚本错误');
     console.log('截图目录:', OUT);

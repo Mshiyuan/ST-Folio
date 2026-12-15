@@ -14,8 +14,9 @@ function addWandEntry() {
         h('div', { class: 'fa-solid fa-book-open extensionsMenuExtensionButton' }),
         h('span', { text: '叙事环' }));
     item.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFolio('chat'); } });
-    // 放在菜单最前面，方便找
-    menu.prepend(h('div', { id: 'folio_wand_container', class: 'extension_container' }, item));
+    // 放在菜单中间
+    const entry = h('div', { id: 'folio_wand_container', class: 'extension_container' }, item);
+    menu.insertBefore(entry, menu.children[Math.floor(menu.children.length / 2)] || null);
 }
 
 function init() {

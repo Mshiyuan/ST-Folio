@@ -1,4 +1,4 @@
-// 需要用脚本驱动的动效：拉伸吸附的选中指示器、页面切换、展开收起时后续内容的让位。
+// 需要用脚本触发的动效：页面切换、展开收起时后续内容的让位。只动 transform 和 opacity。
 // 曲线和时长取自 style.css 里的变量，不在这里另写一套。
 
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -23,102 +23,6 @@ function play(el, frames, options) {
         // 个别浏览器不认 linear() 曲线时退回到近似曲线
         return el.animate(frames, { ...options, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
     }
-}
-
-/* ---------- 选中指示器：拉伸吸附 + 弹性回弹 ---------- */
-
-const ZETA_EDGE = 0.57;
-const K_LEAD = 320;
-const K_TRAIL = 105;
-const K_SCALE = 300;
-const ZETA_SCALE = 0.46;
-
-/**
- * 在 track 里放一个指示器，跟随被选中的项。
- * 左右两条边各挂一个弹簧：运动方向上的前沿刚度大、先到，后沿刚度小、被慢慢吸过去；
- * 高度随拉伸压扁再回弹。track 需要是定位元素（position: relative）。
- * inset: 目标项左右各内缩多少；height: 静止高度，省略时取目标项的高度。
- */
-export function createIndicator(track, { inset = 6, height = null } = {}) {
-    const el = document.createElement('span');
-    el.className = 'folio-ind';
-    el.setAttribute('aria-hidden', 'true');
-    track.prepend(el);
-
-    let item = null;
-    let left = 0, right = 0, vl = 0, vr = 0;      // 两条边的位置和速度
-    let scale = 1, vs = 0;                        // 高度缩放
-    let tl = 0, tr = 0, restH = 0, cy = 0;        // 目标
-    let kl = K_TRAIL, kr = K_LEAD;
-    let raf = 0, last = 0, placed = false;
-
-    function measure() {
-        if (!item || !item.offsetWidth) return false;
-        tl = item.offsetLeft + inset;
-        tr = item.offsetLeft + item.offsetWidth - inset;
-        restH = height ?? item.offsetHeight;
-        cy = item.offsetTop + item.offsetHeight / 2;
-        return true;
-    }
-
-    function paint() {
-        const h = restH * Math.min(1.18, Math.max(0.59, scale));
-        const w = Math.max(right - left, h);
-        const x = (left + right) / 2 - w / 2;
-        el.style.width = `${w}px`;
-        el.style.height = `${h}px`;
-        el.style.borderRadius = `${h / 2}px`;
-        el.style.transform = `translate(${x}px, ${cy - h / 2}px)`;
-    }
-
-    function snap() {
-        cancelAnimationFrame(raf);
-        raf = 0;
-        if (!measure()) return;
-        left = tl; right = tr; vl = vr = vs = 0; scale = 1;
-        placed = true;
-        paint();
-    }
-
-    function frame(now) {
-        const dt = Math.min((now - last) / 1000, 1 / 30);
-        last = now;
-        const cl = 2 * Math.sqrt(kl) * ZETA_EDGE;
-        const cr = 2 * Math.sqrt(kr) * ZETA_EDGE;
-        vl += ((tl - left) * kl - vl * cl) * dt; left += vl * dt;
-        vr += ((tr - right) * kr - vr * cr) * dt; right += vr * dt;
-
-        const stretch = Math.max(0.6, (right - left) / Math.max(1, tr - tl));
-        const target = Math.min(1.12, stretch ** -0.35);
-        const cs = 2 * Math.sqrt(K_SCALE) * ZETA_SCALE;
-        vs += ((target - scale) * K_SCALE - vs * cs) * dt; scale += vs * dt;
-
-        paint();
-        const still = Math.abs(vl) < 0.5 && Math.abs(vr) < 0.5 && Math.abs(vs) < 0.005
-            && Math.abs(tl - left) < 0.2 && Math.abs(tr - right) < 0.2 && Math.abs(1 - scale) < 0.002;
-        if (still) { snap(); return; }
-        raf = requestAnimationFrame(frame);
-    }
-
-    // 尺寸变化（首次排版、窗口缩放、字体载入）时对齐到目标
-    const observer = new ResizeObserver(() => {
-        if (raf) measure(); else snap();
-    });
-    observer.observe(track);
-
-    return {
-        el,
-        /** 移到某一项。animate 为 false、尚未排版或系统要求减少动态效果时直接到位。 */
-        moveTo(next, animate = true) {
-            item = next;
-            if (!animate || !placed || reduced() || !measure()) { snap(); return; }
-            const toRight = tl + tr > left + right;
-            kl = toRight ? K_TRAIL : K_LEAD;
-            kr = toRight ? K_LEAD : K_TRAIL;
-            if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
-        },
-        destroy() { cancelAnimationFrame(raf); observer.disconnect(); el.remove(); },
-    };
 }
 
 /* ---------- 页面切换 ---------- */
