@@ -107,8 +107,9 @@ try {
     await acc('基调与阅读感受').locator('.folio-chip', { hasText: '治愈' }).first().click();
     await acc('基调与阅读感受').locator('.folio-chip', { hasText: '冷峻/克制' }).click();
     check('分类行显示已选数', (await acc('基调与阅读感受').locator('.folio-nav-value').innerText()).includes('已选 2'));
-    check('新增按钮在展开内容最上面', (await acc('基调与阅读感受').locator('.folio-acc-panel > *').first().locator('.is-add').count()) === 1);
-    await acc('基调与阅读感受').locator('.is-add').click();
+    check('展开后标题行出现新增按钮', await acc('基调与阅读感受').locator('.folio-acc-head .folio-acc-action').isVisible());
+    check('未展开的分类不显示新增按钮', (await acc('作品定位').locator('.folio-acc-head .folio-acc-action').isVisible()) === false);
+    await acc('基调与阅读感受').locator('.folio-acc-head .folio-acc-action').click();
     await page.waitForTimeout(900);
     await acc('基调与阅读感受').locator('input').fill('松弛');
     await acc('基调与阅读感受').locator('.folio-btn', { hasText: '添加' }).click();
@@ -135,12 +136,24 @@ try {
     await enter('用户人设');
     const personaCount = await live('.folio-option').count();
     check('人设列表含「跟随酒馆当前人设」', personaCount >= 1 && (await live('.folio-option').first().innerText()).includes('跟随酒馆当前人设'));
-    if (personaCount > 1) await live('.folio-option').nth(1).click();
+    if (personaCount > 1) {
+        await live('.folio-option').nth(1).click();
+        const more = live('.folio-acc').nth(1).locator('.folio-acc-action.is-chevron');
+        if (await more.count()) {
+            await more.click();
+            await settle(page, 1000);
+            check('人设可展开完整描述', await live('.folio-acc').nth(1).locator('.folio-acc-panel').isVisible());
+            check('展开不改变选中项', (await live('.folio-option[aria-checked="true"]').count()) === 1);
+        }
+    }
     await shot(page, `${tag}-24-persona`);
     await done();
 
     // 列表里的两个开关；未启用时不写入聊天
-    await rowByLabel('抢话').locator('.folio-switch').click();
+    check('RP 模式下不显示变化轨迹的对象', (await rowByLabel('人物变化轨迹').isVisible()) === false);
+    await live('.folio-seg-item').filter({ hasText: '小说模式' }).click();
+    await page.waitForTimeout(900);
+    await rowByLabel('人物变化轨迹').locator('.folio-seg-item', { hasText: '用户' }).click();
     await rowByLabel('盲读').locator('.folio-switch').click();
     check('未启用时不写入聊天', (await folio()) === null);
     await shot(page, `${tag}-25-home-filled`);
@@ -155,7 +168,7 @@ try {
     check('已保存结局', saved?.config.ending.mode === 'ai' && saved?.config.ending.reference === '一句顶一万句');
     check('已保存标签', saved?.config.tags.length === 4, String(saved?.config.tags.length));
     check('已保存多结局', saved?.config.multi.enabled && saved?.config.multi.count === 4);
-    check('已保存抢话与盲读', saved?.config.userActs === true && saved?.config.blind === true);
+    check('已保存模式与盲读', saved?.config.userActs === true && saved?.config.arcTarget === 'user' && saved?.config.blind === true);
     check('已保存人设', personaCount > 1 ? Boolean(saved?.config.persona) : saved?.config.persona === '');
     check('新聊天起始楼为 0', saved?.startFloor === 0);
     check('启用后底部是停用', (await text('.folio-foot .folio-btn')) === '停用');
@@ -169,6 +182,10 @@ try {
     await rowByLabel('盲读').locator('.folio-switch').click();
     await page.waitForTimeout(600);
     check('已启用时开关即时保存', (await folio())?.config.blind === false);
+    await live('.folio-seg-item').filter({ hasText: 'RP 模式' }).click();
+    await page.waitForTimeout(900);
+    const rp = await folio();
+    check('切回 RP 模式后轨迹对象回到角色', rp?.config.userActs === false && rp?.config.arcTarget === 'char');
 
     // Esc 关闭；刷新后数据仍在
     await page.keyboard.press('Escape');
@@ -210,39 +227,37 @@ try {
     check('停用后 status', (await folio())?.status === 'off');
     check('停用后底部是启用', (await text('.folio-foot .folio-btn')) === '启用');
 
-    // 设置页：分类、子页、改动即保存
+    // 设置页：分类，每项原处展开，改动即保存
     await page.locator('.folio-top .folio-seg-item', { hasText: '设置' }).click();
     await settle(page, 1500);
-    check('设置页按类别列出', (await live('.folio-nav').count()) === 6 && (await live('.folio-group-title').count()) === 3);
+    const item = (name) => live('.folio-acc').filter({ has: page.locator('.folio-acc-head', { hasText: name }) });
+    check('设置页按类别列出', (await live('.folio-acc').count()) === 5 && (await live('.folio-group-title').count()) >= 2);
     await shot(page, `${tag}-31-settings`);
-    await enter('规划用模型');
-    await live('.folio-seg-item').filter({ hasText: '自填 API' }).click();
+    await item('规划用模型').locator('.folio-acc-head').click();
+    await settle(page, 1200);
+    check('展开后仍在设置页', (await title()) === '叙事环' && (await item('规划用模型').locator('.folio-acc-panel').isVisible()));
+    check('规划用模型没有「同规划用」', (await item('规划用模型').locator('.folio-seg-item', { hasText: '同规划用' }).count()) === 0);
+    await item('规划用模型').locator('.folio-seg-item', { hasText: '自填 API' }).click();
     await page.waitForTimeout(900);
-    await live('input[aria-label="模型"]').fill('test-model');
+    await item('规划用模型').locator('input[aria-label="模型"]').fill('test-model');
     await shot(page, `${tag}-32-settings-model`);
     const s1 = await page.evaluate(() => structuredClone(SillyTavern.getContext().extensionSettings.folio));
     check('设置已写入', s1.planner.mode === 'custom' && s1.planner.custom.model === 'test-model');
-    await live('input[aria-label="模型"]').fill('');
-    await live('.folio-seg-item').filter({ hasText: '跟随酒馆' }).click();
+    check('标题行显示当前值', (await item('规划用模型').locator('.folio-acc-value').innerText()) === '自填 API');
+    await item('规划用模型').locator('input[aria-label="模型"]').fill('');
+    await item('规划用模型').locator('.folio-seg-item', { hasText: '跟随酒馆' }).click();
     await page.waitForTimeout(600);
-    await back();
-    check('返回设置列表并显示当前值', (await title()) === '叙事环' && (await valueOf('规划用模型')).includes('跟随酒馆'));
-    await enter('页面切换');
-    await live('.folio-seg-item').filter({ hasText: '依次弹入' }).click();
-    await page.waitForTimeout(600);
-    await back();
-    check('页面切换方式已保存', (await valueOf('页面切换')).includes('依次弹入'));
-    await page.locator('.folio-top .folio-seg-item', { hasText: '本聊天' }).click();
-    await settle(page, 1500);
-    await enter('结局');
-    check('依次弹入方式下能进子页', (await title()) === '结局');
-    await done();
-    await page.locator('.folio-top .folio-seg-item', { hasText: '设置' }).click();
-    await settle(page, 1500);
-    await enter('页面切换');
-    await live('.folio-seg-item').filter({ hasText: '平滑滑动' }).click();
-    await page.waitForTimeout(600);
-    await back();
+    await item('规划用模型').locator('.folio-acc-head').click();
+    await settle(page, 900);
+    await item('检查用模型').locator('.folio-acc-head').click();
+    await settle(page, 1200);
+    check('检查用模型可选「同规划用」', (await item('检查用模型').locator('.folio-seg-item', { hasText: '同规划用' }).count()) === 1);
+    await item('进度检查').locator('.folio-acc-head').click();
+    await settle(page, 1200);
+    await item('进度检查').locator('input[aria-label="检查间隔"]').fill('7');
+    check('检查间隔已保存并显示', (await item('进度检查').locator('.folio-acc-value').innerText()) === '每 7 楼' && await page.evaluate(() => SillyTavern.getContext().extensionSettings.folio.checkInterval === 7));
+    await item('进度检查').locator('input[aria-label="检查间隔"]').fill('5');
+    check('没有「页面切换」设置', (await live('.folio-acc-head').filter({ hasText: '页面切换' }).count()) === 0);
     await page.evaluate(() => { SillyTavern.getContext().extensionSettings.folio.customTags = {}; SillyTavern.getContext().saveSettingsDebounced(); });
     await page.waitForTimeout(1500);
 

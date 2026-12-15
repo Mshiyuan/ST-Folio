@@ -1,7 +1,7 @@
 // 「叙事环」窗口的外壳：标题栏、内容区、底栏，以及首页和设置页。
 import { h, append, stagger, reveal, icon } from './dom.js';
 import { openSheet } from './sheet.js';
-import { group, row, toggle, segmented, textField, selectField, button, iconButton, navRow, message } from './controls.js';
+import { group, row, toggle, segmented, textField, selectField, button, iconButton, navRow, accordion, message } from './controls.js';
 import { getSettings, saveSettings } from '../settings.js';
 import { hasChat, peekChatState, getChatState, saveChatState } from '../chatState.js';
 import { getStore, storyRows } from './setup.js';
@@ -43,10 +43,9 @@ function createShell(panel, sheet) {
         get page() { return page; },
         /**
          * 换整屏内容。dir: 1 向前、-1 向后、0 同级。
-         * 标题栏和底栏立即换，内容区按设置里的「页面切换」过渡；新页一开始就在场，中间不留空白。
+         * 标题栏和底栏立即换，内容区滑动过渡；新页一开始就在场，中间不留空白。
          */
         setView(view, { dir = 0, instant = false } = {}) {
-            const mode = getSettings().ui.pageMotion;
             title.textContent = view.title;
             subtitle.textContent = view.subtitle || '';
             subtitle.hidden = !view.subtitle;
@@ -63,8 +62,7 @@ function createShell(panel, sheet) {
 
             const items = (view.body || []).flat().filter(Boolean);
             const first = !page;
-            const animateItems = !instant && (first || mode === 'spring');
-            const next = h('div', { class: 'folio-page' }, animateItems ? stagger(items) : items);
+            const next = h('div', { class: 'folio-page' }, first && !instant ? stagger(items) : items);
             // 上一次切换还没结束时，先把更早的旧页清掉
             for (const old of [...body.children]) if (old !== page) old.remove();
             const prev = page;
@@ -73,7 +71,7 @@ function createShell(panel, sheet) {
                 prev?.remove();
                 body.append(next);
             } else {
-                swapPage(body, prev, next, { mode, dir });
+                swapPage(body, prev, next, { dir });
                 title.focus({ preventScroll: true });
             }
         },
@@ -161,47 +159,102 @@ function chatView(shell) {
     };
 }
 
-/* ---------- 设置页（全局）：按类别分成子页，改动即保存 ---------- */
+/* ---------- 设置页（全局）：按类别分组，每项在原处展开，改动即保存 ----------
+   新增设置时放进所属的类别；没有合适的类别再新建一组，不直接往页尾追加。 */
 
-const SLOT_MODE = { current: '跟随酒馆', profile: '连接配置', custom: '自填 API' };
+const SLOT_MODE = { same: '同规划用', current: '跟随酒馆', profile: '连接配置', custom: '自填 API' };
 const END_MARKER = { fin: 'fin.', zh: '——正文完——' };
+const note = (text) => h('p', { class: 'folio-acc-note', text });
 
 function settingsView(shell) {
     const s = getSettings();
-    const open = (title, build) => () => shell.setView({
-        title,
-        onBack: () => showHome(shell, 'settings', { dir: -1 }),
-        body: build(s),
-    }, { dir: 1 });
+    const markerText = () => (s.endMarker.type === 'custom' ? (s.endMarker.custom || '自定义') : END_MARKER[s.endMarker.type]);
+
+    const planner = accordion({ title: '规划用模型', value: SLOT_MODE[s.planner.mode], content: () => slotContent('规划用模型', '用于人物档案、大纲和重新规划。', s.planner, false, (v) => planner.setValue(v)) });
+    const checker = accordion({ title: '检查用模型', value: SLOT_MODE[s.checker.mode], content: () => slotContent('检查用模型', '用于定期检查进度和生成剧情选项。选「同规划用」时不必再配置一遍。', s.checker, true, (v) => checker.setValue(v)) });
+
+    const check = accordion({
+        title: '进度检查',
+        value: `每 ${s.checkInterval} 楼`,
+        content: () => [
+            row({
+                label: '检查间隔',
+                control: h('div', { class: 'folio-inline' },
+                    textField({ label: '检查间隔', number: true, value: s.checkInterval, onInput: (v) => { const n = Number(v); if (Number.isInteger(n) && n >= 1) { s.checkInterval = n; saveSettings(); check.setValue(`每 ${n} 楼`); } } }),
+                    h('span', { class: 'folio-unit', text: '楼' })),
+            }),
+            row({
+                label: '严重偏离时',
+                stack: true,
+                control: segmented({
+                    label: '严重偏离时的处理',
+                    options: [{ value: 'ask', label: '提示用户' }, { value: 'auto', label: '自动调整' }],
+                    value: s.severeDeviation,
+                    onChange: (v) => { s.severeDeviation = v; saveSettings(); },
+                }),
+            }),
+            note('每隔设定的楼数，由检查用模型核对一次剧情进度与大纲的偏离。严重偏离的处理仅用于单结局模式：提示用户会暂停并询问，自动调整会直接重新规划后续大纲。'),
+        ],
+    });
+
+    const options = accordion({
+        title: '剧情选项',
+        value: s.options.enabled ? '开启' : '关闭',
+        content: () => {
+            const source = row({
+                label: '生成方式',
+                stack: true,
+                control: segmented({
+                    label: '剧情选项的生成方式',
+                    options: [{ value: 'checker', label: '检查用模型生成' }, { value: 'main', label: '主模型附在正文后' }],
+                    value: s.options.source,
+                    onChange: (v) => { s.options.source = v; saveSettings(); },
+                }),
+            });
+            source.hidden = !s.options.enabled;
+            return [
+                row({ label: '显示剧情选项', control: toggle({ label: '显示剧情选项', checked: s.options.enabled, onChange: (v) => { s.options.enabled = v; saveSettings(); options.setValue(v ? '开启' : '关闭'); reveal(source, v); } }) }),
+                source,
+                note('每楼正文后给出五个走向，供用户选作下一条回复。检查用模型生成：正文之后另发一次请求。主模型附在正文后：随正文一起生成，不另发请求。'),
+            ];
+        },
+    });
+
+    const finish = accordion({
+        title: '完结',
+        value: markerText(),
+        content: () => {
+            const custom = row({ stack: true, control: textField({ label: '自定义结尾标记', wide: true, value: s.endMarker.custom, placeholder: '自定义标记，例如：全文完', onInput: (v) => { s.endMarker.custom = v; saveSettings(); finish.setValue(markerText()); } }) });
+            custom.hidden = s.endMarker.type !== 'custom';
+            return [
+                row({
+                    label: '结尾标记',
+                    stack: true,
+                    control: segmented({
+                        label: '结尾标记',
+                        options: [{ value: 'fin', label: 'fin.' }, { value: 'zh', label: '——正文完——' }, { value: 'custom', label: '自定义' }],
+                        value: s.endMarker.type,
+                        onChange: (v) => { s.endMarker.type = v; saveSettings(); finish.setValue(markerText()); reveal(custom, v === 'custom'); },
+                    }),
+                }),
+                custom,
+                row({ label: '成就音效', control: toggle({ label: '成就音效', checked: s.achievementSound, onChange: (v) => { s.achievementSound = v; saveSettings(); } }) }),
+                note('结尾标记在完结时附在正文最后一行。多结局模式下，达成一个结局时弹出成就提示，可带音效。'),
+            ];
+        },
+    });
+
     return {
         body: [
-            group({
-                title: '模型',
-                rows: [
-                    navRow({ title: '规划用模型', value: SLOT_MODE[s.planner.mode], onClick: open('规划用模型', () => slotBody('规划用模型', '用于人物档案、大纲和重新规划。', s.planner)) }),
-                    navRow({ title: '检查用模型', value: SLOT_MODE[s.checker.mode], onClick: open('检查用模型', () => slotBody('检查用模型', '用于定期检查进度和生成剧情选项。', s.checker)) }),
-                ],
-            }),
-            group({
-                title: '故事推进',
-                rows: [
-                    navRow({ title: '进度检查', value: `每 ${s.checkInterval} 楼`, onClick: open('进度检查', checkBody) }),
-                    navRow({ title: '剧情选项', value: s.options.enabled ? '开启' : '关闭', onClick: open('剧情选项', optionsBody) }),
-                    navRow({ title: '完结', value: s.endMarker.type === 'custom' ? (s.endMarker.custom || '自定义') : END_MARKER[s.endMarker.type], onClick: open('完结', finishBody) }),
-                ],
-            }),
-            group({
-                title: '界面',
-                rows: [
-                    navRow({ title: '页面切换', value: s.ui.pageMotion === 'slide' ? '平滑滑动' : '依次弹入', onClick: open('页面切换', motionBody) }),
-                ],
-            }),
+            group({ title: '模型', rows: [planner, checker] }),
+            group({ title: '故事推进', rows: [check, options, finish] }),
+            ...toolRows(shell),
         ],
     };
 }
 
-/** 一个模型槽位的子页内容。 */
-function slotBody(title, note, slot) {
+/** 一个模型槽位展开后的内容。allowSame：是否提供「同规划用」。 */
+function slotContent(title, text, slot, allowSame, setValue) {
     const ctx = SillyTavern.getContext();
     const profiles = ctx.extensionSettings?.connectionManager?.profiles || [];
     const profileOptions = profiles.length
@@ -210,135 +263,38 @@ function slotBody(title, note, slot) {
     if (profiles.length && !profiles.some((p) => p.id === slot.profileId)) {
         profileOptions.unshift({ value: '', label: '请选择' });
     }
-
-    const profileGroup = group({
-        title: '连接配置',
-        note: '使用酒馆「连接配置」里保存的一项。',
-        rows: [row({ label: '连接配置', control: selectField({ label: `${title}的连接配置`, options: profileOptions, value: slot.profileId || '', onChange: (v) => { slot.profileId = v; saveSettings(); } }) })],
-    });
-    const customGroup = group({
-        title: '自填 API',
-        note: '兼容 OpenAI 格式的接口。密钥保存在酒馆的设置文件里。',
-        rows: [
-            row({ label: '接口地址', stack: true, control: textField({ label: '接口地址', wide: true, value: slot.custom.url, placeholder: 'https://example.com/v1', onInput: (v) => { slot.custom.url = v.trim(); saveSettings(); } }) }),
-            row({ label: '密钥', stack: true, control: textField({ label: '密钥', wide: true, password: true, value: slot.custom.key, placeholder: 'sk-…', onInput: (v) => { slot.custom.key = v.trim(); saveSettings(); } }) }),
-            row({ label: '模型', stack: true, control: textField({ label: '模型', wide: true, value: slot.custom.model, placeholder: '模型名称', onInput: (v) => { slot.custom.model = v.trim(); saveSettings(); } }) }),
-        ],
-    });
-    profileGroup.hidden = slot.mode !== 'profile';
-    customGroup.hidden = slot.mode !== 'custom';
-    return [
-        group({
-            title: '来源',
-            note,
-            rows: [row({
-                stack: true,
-                control: segmented({
-                    label: `${title}的来源`,
-                    options: Object.entries(SLOT_MODE).map(([value, label]) => ({ value, label })),
-                    value: slot.mode,
-                    onChange: (v) => { slot.mode = v; saveSettings(); reveal(profileGroup, v === 'profile'); reveal(customGroup, v === 'custom'); },
-                }),
-            })],
-        }),
-        profileGroup,
-        customGroup,
+    const profileRow = row({ label: '连接配置', control: selectField({ label: `${title}的连接配置`, options: profileOptions, value: slot.profileId || '', onChange: (v) => { slot.profileId = v; saveSettings(); } }) });
+    const customRows = [
+        row({ label: '接口地址', stack: true, control: textField({ label: '接口地址', wide: true, value: slot.custom.url, placeholder: 'https://example.com/v1', onInput: (v) => { slot.custom.url = v.trim(); saveSettings(); } }) }),
+        row({ label: '密钥', stack: true, control: textField({ label: '密钥', wide: true, password: true, value: slot.custom.key, placeholder: 'sk-…', onInput: (v) => { slot.custom.key = v.trim(); saveSettings(); } }) }),
+        row({ label: '模型', stack: true, control: textField({ label: '模型', wide: true, value: slot.custom.model, placeholder: '模型名称', onInput: (v) => { slot.custom.model = v.trim(); saveSettings(); } }) }),
     ];
-}
-
-function checkBody(s) {
+    const sync = () => {
+        reveal(profileRow, slot.mode === 'profile');
+        for (const r of customRows) reveal(r, slot.mode === 'custom');
+    };
+    profileRow.hidden = slot.mode !== 'profile';
+    for (const r of customRows) r.hidden = slot.mode !== 'custom';
+    const modes = Object.entries(SLOT_MODE).filter(([value]) => allowSame || value !== 'same');
     return [
-        group({
-            title: '检查间隔',
-            note: '每隔这么多楼，由检查用模型核对一次剧情进度与大纲的偏离。',
-            rows: [row({
-                label: '检查间隔',
-                control: h('div', { class: 'folio-inline' },
-                    textField({ label: '检查间隔', number: true, value: s.checkInterval, onInput: (v) => { const n = Number(v); if (Number.isInteger(n) && n >= 1) { s.checkInterval = n; saveSettings(); } } }),
-                    h('span', { class: 'folio-unit', text: '楼' })),
-            })],
-        }),
-        group({
-            title: '严重偏离时',
-            note: '仅单结局模式。提示用户：暂停并询问如何处理。自动调整：直接重新规划后续大纲。',
-            rows: [row({
-                stack: true,
-                control: segmented({
-                    label: '严重偏离时的处理',
-                    options: [{ value: 'ask', label: '提示用户' }, { value: 'auto', label: '自动调整' }],
-                    value: s.severeDeviation,
-                    onChange: (v) => { s.severeDeviation = v; saveSettings(); },
-                }),
-            })],
-        }),
-    ];
-}
-
-function optionsBody(s) {
-    const source = group({
-        title: '生成方式',
-        note: '检查用模型生成：正文之后另发一次请求。主模型附在正文后：随正文一起生成，不另发请求。',
-        rows: [row({
+        row({
             stack: true,
             control: segmented({
-                label: '剧情选项的生成方式',
-                options: [{ value: 'checker', label: '检查用模型生成' }, { value: 'main', label: '主模型附在正文后' }],
-                value: s.options.source,
-                onChange: (v) => { s.options.source = v; saveSettings(); },
+                label: `${title}的来源`,
+                options: modes.map(([value, label]) => ({ value, label })),
+                value: slot.mode,
+                onChange: (v) => { slot.mode = v; saveSettings(); setValue(SLOT_MODE[v]); sync(); },
             }),
-        })],
-    });
-    source.hidden = !s.options.enabled;
-    return [
-        group({
-            note: '每楼正文后给出五个走向，供用户选作下一条回复。',
-            rows: [row({ label: '显示剧情选项', control: toggle({ label: '显示剧情选项', checked: s.options.enabled, onChange: (v) => { s.options.enabled = v; saveSettings(); reveal(source, v); } }) })],
         }),
-        source,
+        profileRow,
+        ...customRows,
+        note(`${text}自填 API 为兼容 OpenAI 格式的接口，密钥保存在酒馆的设置文件里。`),
     ];
 }
 
-function finishBody(s) {
-    const custom = row({ stack: true, control: textField({ label: '自定义结尾标记', wide: true, value: s.endMarker.custom, placeholder: '自定义标记，例如：全文完', onInput: (v) => { s.endMarker.custom = v; saveSettings(); } }) });
-    custom.hidden = s.endMarker.type !== 'custom';
-    return [
-        group({
-            title: '结尾标记',
-            note: '完结时附在正文最后一行。',
-            rows: [
-                row({
-                    stack: true,
-                    control: segmented({
-                        label: '结尾标记',
-                        options: [{ value: 'fin', label: 'fin.' }, { value: 'zh', label: '——正文完——' }, { value: 'custom', label: '自定义' }],
-                        value: s.endMarker.type,
-                        onChange: (v) => { s.endMarker.type = v; saveSettings(); reveal(custom, v === 'custom'); },
-                    }),
-                }),
-                custom,
-            ],
-        }),
-        group({
-            title: '成就',
-            note: '多结局模式下，达成一个结局时弹出成就提示。',
-            rows: [row({ label: '成就音效', control: toggle({ label: '成就音效', checked: s.achievementSound, onChange: (v) => { s.achievementSound = v; saveSettings(); } }) })],
-        }),
-    ];
-}
-
-function motionBody(s) {
-    return [group({
-        note: '平滑滑动：两页并排滑过。依次弹入：旧页淡出，新页内容逐项弹入。',
-        rows: [row({
-            stack: true,
-            control: segmented({
-                label: '页面切换的动效',
-                options: [{ value: 'slide', label: '平滑滑动' }, { value: 'spring', label: '依次弹入' }],
-                value: s.ui.pageMotion,
-                onChange: (v) => { s.ui.pageMotion = v; saveSettings(); },
-            }),
-        })],
-    })];
+/** 设置页里的「工具」一组（不依赖当前聊天是否启用）。 */
+function toolRows(shell) {
+    return [];
 }
 
 export { showHome };

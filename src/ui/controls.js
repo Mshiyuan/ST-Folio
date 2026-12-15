@@ -1,5 +1,5 @@
 // 通用控件：分组、行、开关、分段选择、输入框、按钮、标签片。
-import { h, icon, nextId } from './dom.js';
+import { h, icon, nextId, reveal } from './dom.js';
 import { expand, collapse } from './motion.js';
 
 /** 一组设置：标题（可省）+ 若干行 + 说明（可省）。 */
@@ -28,32 +28,66 @@ export function row({ label, hint, control, stack = false }) {
 }
 
 /**
- * 可展开的一行：点标题在原处展开内容，再点收起。
- * content() 在第一次展开时才调用，返回节点数组；返回的元素带 refresh() 可重建内容、setValue() 改右侧文字。
+ * 可展开的一行：点标题行在原处展开内容，再点收起。
+ * content() 在第一次展开时才调用，返回节点数组。
+ * action: { label, iconName, onClick }，展开后显示在箭头左边的小按钮。
+ * 返回的元素带 refresh() 重建内容、setValue() 改右侧文字。
  */
-export function accordion({ title, value = '', open = false, content, onToggle }) {
-    const valueEl = h('span', { text: value });
+export function accordion({ title, value = '', open = false, content, onToggle, action }) {
+    const valueEl = h('span', { class: 'folio-acc-value', text: value });
     const panel = h('div', { class: 'folio-acc-panel', id: nextId('acc') });
     let built = false;
     const build = () => { panel.replaceChildren(...content().flat().filter(Boolean)); built = true; };
-    const head = h('button', {
-        type: 'button', class: 'folio-row folio-nav folio-acc-head', 'aria-expanded': String(open), 'aria-controls': panel.id,
+    const toggleBtn = h('button', { type: 'button', class: 'folio-acc-toggle', 'aria-expanded': String(open), 'aria-controls': panel.id },
+        h('span', { class: 'folio-row-title', text: title }));
+    const actionBtn = action && h('button', {
+        type: 'button', class: 'folio-acc-action', 'aria-label': action.label, title: action.label,
+        onclick: (e) => { e.stopPropagation(); action.onClick(); },
+    }, icon(action.iconName));
+    if (actionBtn) actionBtn.hidden = !open;
+    const head = h('div', {
+        class: `folio-row folio-nav folio-acc-head${open ? ' is-open' : ''}`,
         onclick: () => {
-            const next = head.getAttribute('aria-expanded') !== 'true';
-            head.setAttribute('aria-expanded', String(next));
+            const next = !head.classList.contains('is-open');
+            head.classList.toggle('is-open', next);
+            toggleBtn.setAttribute('aria-expanded', String(next));
             const scroller = el.closest('.folio-page') || el.parentElement;
             if (next) { if (!built) build(); expand(panel, scroller); } else collapse(panel, scroller);
+            if (actionBtn) reveal(actionBtn, next);
             onToggle?.(next);
         },
-    },
-        h('span', { class: 'folio-row-label' }, h('span', { class: 'folio-row-title', text: title })),
-        h('span', { class: 'folio-nav-value' }, valueEl, icon('fa-chevron-right')),
-    );
+    }, toggleBtn, h('span', { class: 'folio-nav-value' }, valueEl, actionBtn, icon('fa-chevron-right')));
     panel.hidden = !open;
     if (open) build();
     const el = h('div', { class: 'folio-acc' }, head, panel);
     el.refresh = () => { if (built) build(); };
     el.setValue = (text) => { valueEl.textContent = text; };
+    return el;
+}
+
+/**
+ * 可展开的单选行：点这一行选中；右侧箭头在原处展开完整内容（detail）。
+ * 摘要只显示一行，过长截断。
+ */
+export function expandOption({ title, desc, detail, selected, onSelect }) {
+    const panel = h('div', { class: 'folio-acc-panel', id: nextId('acc') }, detail && h('p', { class: 'folio-acc-note is-detail', text: detail }));
+    panel.hidden = true;
+    const more = detail && h('button', {
+        type: 'button', class: 'folio-acc-action is-chevron', 'aria-label': '展开完整内容', 'aria-expanded': 'false', 'aria-controls': panel.id,
+        onclick: (e) => {
+            e.stopPropagation();
+            const next = more.getAttribute('aria-expanded') !== 'true';
+            more.setAttribute('aria-expanded', String(next));
+            const scroller = el.closest('.folio-page') || el.parentElement;
+            if (next) expand(panel, scroller); else collapse(panel, scroller);
+        },
+    }, icon('fa-chevron-right'));
+    const head = h('div', { class: 'folio-row folio-option folio-acc-head', 'aria-checked': String(Boolean(selected)), onclick: () => onSelect?.(head) },
+        h('button', { type: 'button', class: 'folio-acc-toggle' },
+            h('span', { class: 'folio-row-title is-oneline', text: title }),
+            desc && h('span', { class: 'folio-row-hint is-oneline', text: desc })),
+        h('span', { class: 'folio-nav-value' }, h('span', { class: 'folio-check' }, icon('fa-check')), more));
+    const el = h('div', { class: 'folio-acc' }, head, panel);
     return el;
 }
 

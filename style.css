@@ -7,6 +7,8 @@
     --folio-spring: cubic-bezier(0.16, 1, 0.3, 1);
     --folio-spring-release: cubic-bezier(0.16, 1, 0.3, 1);
     --folio-exit: cubic-bezier(0.4, 0, 1, 1);
+    /* 整页、整窗这类大面积的移动用它：同样的弹簧，阻尼加大到不回弹 */
+    --folio-calm: cubic-bezier(0.22, 1, 0.36, 1);
     --folio-enter-ms: 820ms;
     --folio-exit-ms: 220ms;
     --folio-press-ms: 90ms;
@@ -37,6 +39,8 @@
 @supports (transition-timing-function: linear(0, 1)) {
     .folio-sheet {
         --folio-spring: linear(0, 0.0384, 0.1329, 0.2579, 0.3942, 0.5281, 0.6509, 0.7575, 0.8456, 0.9152, 0.9675, 1.0045, 1.0288, 1.0428, 1.049, 1.0496, 1.0465, 1.041, 1.0345, 1.0277, 1.0211, 1.0153, 1.0103, 1.0063, 1.0031, 1.0008, 0.9992, 0.9982, 0.9977, 0.9975, 0.9976, 0.9978, 0.9981, 0.9984, 0.9987, 0.9991, 1);
+        /* stiffness 170 / damping 24：阻尼比 0.92，过冲不到千分之一 */
+        --folio-calm: linear(0, 0.0368, 0.1231, 0.2321, 0.3471, 0.4577, 0.5582, 0.6463, 0.7211, 0.7832, 0.8338, 0.8743, 0.9062, 0.931, 0.95, 0.9644, 0.9751, 0.983, 0.9887, 0.9928, 0.9956, 0.9976, 0.9989, 0.9997, 1.0002, 1.0004, 1.0006, 1.0006, 1.0006, 1.0005, 1.0005, 1.0004, 1.0003, 1.0003, 1.0002, 1.0002, 1);
         --folio-spring-release: linear(0, 0.0213, 0.0769, 0.1556, 0.2482, 0.3474, 0.4473, 0.5439, 0.6339, 0.7155, 0.7875, 0.8495, 0.9015, 0.944, 0.9778, 1.0038, 1.0228, 1.036, 1.0443, 1.0487, 1.0499, 1.0488, 1.046, 1.0421, 1.0374, 1.0325, 1.0275, 1.0227, 1.0182, 1.0141, 1.0105, 1.0075, 1.0049, 1.0028, 1.0011, 0.9998, 1);
     }
 }
@@ -115,7 +119,7 @@ dialog.folio-sheet::backdrop {
 .folio-sheet.is-open .folio-panel {
     opacity: 1;
     transform: none;
-    transition: transform var(--folio-enter-ms) var(--folio-spring), opacity 320ms ease-out;
+    transition: transform var(--folio-enter-ms) var(--folio-calm), opacity 320ms ease-out;
 }
 
 @media (max-width: 600px) {
@@ -701,8 +705,94 @@ dialog.folio-sheet::backdrop {
     transition: transform var(--folio-release-ms) var(--folio-spring-release);
 }
 
-.folio-acc-head[aria-expanded="true"] .folio-icon {
+.folio-acc-head.is-open .folio-nav-value > .folio-icon,
+.folio-acc-action.is-chevron[aria-expanded="true"] .folio-icon {
     transform: rotate(90deg);
+}
+
+/* 标题行里真正的按钮：占满左侧，样式全部清掉，只负责点击和键盘操作 */
+.folio-sheet .folio-acc-toggle {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.folio-sheet .folio-acc-toggle:focus-visible {
+    outline: 2px solid var(--folio-accent);
+    outline-offset: 4px;
+    border-radius: 6px;
+}
+
+.folio-sheet .folio-acc-head {
+    cursor: pointer;
+}
+
+/* 标题行右侧的小按钮（新增、展开完整内容） */
+.folio-sheet .folio-acc-action {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    margin: -4px 0;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--folio-fill-2);
+    color: var(--folio-fg);
+    font: inherit;
+    cursor: pointer;
+    transition: transform var(--folio-release-ms) var(--folio-spring-release);
+}
+
+.folio-sheet .folio-acc-action:active {
+    transform: var(--folio-press);
+    transition: transform var(--folio-press-ms) ease-out;
+}
+
+.folio-sheet .folio-acc-action:focus-visible {
+    outline: 2px solid var(--folio-accent);
+    outline-offset: 2px;
+}
+
+.folio-sheet .folio-acc-action.is-chevron {
+    background: transparent;
+    color: var(--folio-muted);
+}
+
+.is-oneline {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 展开内容里的说明文字 */
+.folio-sheet .folio-acc-note {
+    margin: 0;
+    padding: 12px var(--folio-pad);
+    background: var(--folio-fill);
+    border-radius: 3px;
+    font-size: 0.86em;
+    line-height: 1.55;
+    color: var(--folio-muted);
+}
+
+.folio-sheet .folio-acc-note.is-detail {
+    max-height: 46vh;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--folio-fg);
 }
 
 .folio-acc-panel {
@@ -900,4 +990,30 @@ dialog.folio-sheet::backdrop {
 
 .folio-sheet .folio-row.is-field.is-bare .folio-input.is-area {
     min-height: 7.5em;
+}
+
+/* 宿主主题会在输入框获得焦点、悬停时另设底色、边框和阴影（常带 !important 和 id 选择器）。
+   :not(#\9) 用来抬高优先级，保证各种状态下都用本扩展自己的样式。 */
+.folio-sheet .folio-input:not(#\9):not(#\9),
+.folio-sheet .folio-input:not(#\9):not(#\9):is(:hover, :focus, :focus-visible, :active) {
+    background-image: none !important;
+    background-color: var(--folio-fill-2) !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    color: var(--folio-fg) !important;
+    -webkit-text-fill-color: currentColor;
+    filter: none !important;
+    backdrop-filter: none !important;
+}
+
+.folio-sheet :is(.folio-row.is-field, .folio-add-form) .folio-input:not(#\9):not(#\9),
+.folio-sheet :is(.folio-row.is-field, .folio-add-form) .folio-input:not(#\9):not(#\9):is(:hover, :focus, :focus-visible, :active) {
+    background-color: transparent !important;
+    outline: none !important;
+    border-radius: 0 !important;
+}
+
+.folio-sheet .folio-search .folio-input:not(#\9):not(#\9),
+.folio-sheet .folio-search .folio-input:not(#\9):not(#\9):is(:hover, :focus, :focus-visible, :active) {
+    background-color: var(--folio-fill) !important;
 }

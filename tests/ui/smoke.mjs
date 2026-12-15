@@ -32,11 +32,14 @@ try {
     await page.click('.folio-top .folio-seg-item:nth-of-type(2)');
     await settle(page);
     await shot(page, `${tag}-07-settings`);
-    for (const name of ['规划用模型', '进度检查', '剧情选项', '完结', '页面切换']) {
-        await enter(name);
-        await shot(page, `${tag}-${String(n++).padStart(2, '0')}-${name}`);
-        await back();
+    for (const name of ['检查用模型', '剧情选项', '完结']) {
+        await page.locator('.folio-page:last-child .folio-acc-head').filter({ hasText: name }).click();
+        await settle(page, 1000);
     }
+    await shot(page, `${tag}-08-settings-open`);
+    await page.evaluate(() => { document.querySelector('.folio-page:last-child').scrollTop = 99999; });
+    await page.waitForTimeout(300);
+    await shot(page, `${tag}-09-settings-bottom`);
 } finally {
     console.log(errors.length ? `错误:\n${errors.join('\n')}` : '无脚本错误');
     console.log('截图目录:', OUT);

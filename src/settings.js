@@ -3,7 +3,7 @@
 
 export const SETTINGS_KEY = 'folio';
 
-/** 一个模型槽位的默认值。mode: current=跟随酒馆当前连接, profile=酒馆连接配置, custom=自填 API */
+/** 一个模型槽位的默认值。mode: current=跟随酒馆当前连接, profile=酒馆连接配置, custom=自填 API；检查用还可以是 same=与规划用相同 */
 function defaultSlot() {
     return {
         mode: 'current',
@@ -16,7 +16,7 @@ export function defaultSettings() {
     return {
         version: 1,
         planner: defaultSlot(),   // 规划用：人物档案、大纲、重新规划
-        checker: defaultSlot(),   // 检查用：进度检查、剧情选项
+        checker: { ...defaultSlot(), mode: 'same' }, // 检查用：进度检查、剧情选项；same=与规划用相同
         checkInterval: 5,         // 每隔几楼检查一次
         severeDeviation: 'ask',   // 单结局严重偏离：auto=自动调整, ask=提示用户
         options: {
@@ -26,7 +26,6 @@ export function defaultSettings() {
         endMarker: { type: 'fin', custom: '' }, // fin | zh | custom
         achievementSound: true,
         customTags: {},           // 用户新增的标签：{ 组名: [标签名] }
-        ui: { pageMotion: 'slide' }, // 页面切换：slide=平滑滑动, spring=依次弹入
     };
 }
 

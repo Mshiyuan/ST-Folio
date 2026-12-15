@@ -36,7 +36,8 @@ export function defaultChatState() {
             tags: [],              // 已选风格标签：{ g: 组名, s: 小类, n: 标签名 }
             multi: { enabled: false, countMode: 'ai', count: 3 }, // countMode: ai | user
             persona: '',           // 使用哪个用户人设（酒馆人设的头像文件名）；空=跟随酒馆当前人设
-            userActs: false,       // 抢话：大纲是否可以安排用户的动作
+            userActs: false,       // true=小说模式（大纲可以安排用户的行动），false=RP 模式（用户的行动由用户自己决定）
+            arcTarget: 'char',     // 人物变化轨迹作用于谁：char | user（RP 模式下固定为 char）
             blind: false,          // 盲读：AI 生成的大纲对用户隐藏
         },
     };

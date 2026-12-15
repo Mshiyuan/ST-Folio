@@ -10,6 +10,7 @@ function motionVars(el) {
     const ms = (name, fallback) => parseFloat(css.getPropertyValue(name)) || fallback;
     return {
         spring: css.getPropertyValue('--folio-spring').trim() || 'cubic-bezier(0.16, 1, 0.3, 1)',
+        calm: css.getPropertyValue('--folio-calm').trim() || 'cubic-bezier(0.22, 1, 0.36, 1)',
         exit: css.getPropertyValue('--folio-exit').trim() || 'cubic-bezier(0.4, 0, 1, 1)',
         enterMs: ms('--folio-enter-ms', 820),
         exitMs: ms('--folio-exit-ms', 220),
@@ -29,11 +30,11 @@ function play(el, frames, options) {
 
 /**
  * 在 viewport 里把 oldPage 换成 newPage。
- * mode: slide=两页并排滑过去（dir 为 1 向前、-1 向后，0 时交叠淡入）；
- *       spring=旧页淡出，新页内容依次弹入（弹入由样式里的 folio-enter 完成）。
+ * dir 为 1 向前、-1 向后：两页并排滑过去；dir 为 0：交叠淡入。
+ * 整页移动用不回弹的曲线（--folio-calm），大面积回弹容易让人头晕。
  * 新页一开始就在场，中间没有空白帧。返回切换结束时兑现的 Promise。
  */
-export function swapPage(viewport, oldPage, newPage, { mode = 'slide', dir = 0 } = {}) {
+export function swapPage(viewport, oldPage, newPage, { dir = 0 } = {}) {
     viewport.append(newPage);
     if (!oldPage) return Promise.resolve();
     const m = motionVars(viewport);
@@ -41,19 +42,18 @@ export function swapPage(viewport, oldPage, newPage, { mode = 'slide', dir = 0 }
     const done = (animations) => Promise.allSettled(animations.map((a) => a.finished)).then(() => oldPage.remove());
     oldPage.inert = true;
 
-    if (mode === 'slide' && dir !== 0 && !quick) {
-        const opts = { duration: m.enterMs, easing: m.spring, fill: 'both' };
+    if (dir !== 0 && !quick) {
+        const opts = { duration: m.enterMs, easing: m.calm, fill: 'both' };
         return done([
             play(oldPage, [{ transform: 'translateX(0)' }, { transform: `translateX(${-dir * 100}%)` }], opts),
             play(newPage, [{ transform: `translateX(${dir * 100}%)` }, { transform: 'translateX(0)' }], { ...opts, fill: 'backwards' }),
         ]);
     }
-    const fade = { duration: quick ? 1 : m.exitMs, easing: m.exit, fill: 'both' };
-    const out = play(oldPage, [{ opacity: 1 }, { opacity: 0 }], fade);
-    if (mode === 'slide') {
-        return done([out, play(newPage, [{ opacity: 0 }, { opacity: 1 }], { duration: quick ? 1 : m.exitMs, easing: 'ease-out', fill: 'backwards' })]);
-    }
-    return done([out]);
+    const ms = quick ? 1 : m.exitMs;
+    return done([
+        play(oldPage, [{ opacity: 1 }, { opacity: 0 }], { duration: ms, easing: m.exit, fill: 'both' }),
+        play(newPage, [{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: 'ease-out', fill: 'backwards' }),
+    ]);
 }
 
 /* ---------- 展开与收起 ---------- */

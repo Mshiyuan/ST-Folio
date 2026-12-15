@@ -1,7 +1,7 @@
 // 「本聊天」页的设定列表，以及每一行点进去的子页。
 // 未启用时改的是草稿，点「启用」才写入聊天；已启用时每个子页点「完成」即保存。
-import { h, reveal, stagger, icon } from './dom.js';
-import { group, row, toggle, segmented, textField, textArea, button, chip, optionRow, navRow, accordion, message } from './controls.js';
+import { h, reveal, stagger } from './dom.js';
+import { group, row, toggle, segmented, textField, textArea, button, chip, optionRow, expandOption, navRow, accordion, message } from './controls.js';
 import { peekChatState, getChatState, saveChatState, normalizeBudget } from '../chatState.js';
 import { getSettings, saveSettings } from '../settings.js';
 import { loadTags } from '../tags.js';
@@ -68,6 +68,20 @@ export function storyRows(shell, home) {
     const open = (page) => () => page(shell, store, () => home(-1));
     const flip = (key) => (v) => { config[key] = v; store.commit(); };
 
+    // 人物变化轨迹作用于谁：只有小说模式下可选，RP 模式固定为角色
+    const arcRow = row({
+        label: '人物变化轨迹',
+        hint: '风格标签里选的变化轨迹作用于谁',
+        stack: true,
+        control: segmented({
+            label: '人物变化轨迹作用于谁',
+            options: [{ value: 'char', label: '角色' }, { value: 'user', label: '用户' }],
+            value: config.userActs ? config.arcTarget : 'char',
+            onChange: (v) => { config.arcTarget = v; store.commit(); },
+        }),
+    });
+    arcRow.hidden = !config.userActs;
+
     return [
         group({
             title: '故事',
@@ -80,10 +94,24 @@ export function storyRows(shell, home) {
         }),
         group({
             title: '用户',
-            note: '「抢话」只影响大纲。开启：大纲可以安排用户的动作。关闭：大纲不安排用户的动作，主线由角色、配角和外部局面推进。',
+            note: '小说模式：AI 可以代替用户行动，大纲会安排用户的行动。RP 模式：用户的行动由用户自己决定，AI 不代写，大纲只安排角色、配角和外部局面。',
             rows: [
                 navRow({ title: '用户人设', value: d.persona, onClick: open(personaPage) }),
-                row({ label: '抢话', control: toggle({ label: '抢话：允许大纲安排用户的动作', checked: config.userActs, onChange: flip('userActs') }) }),
+                row({
+                    stack: true,
+                    control: segmented({
+                        label: '模式',
+                        options: [{ value: 'novel', label: '小说模式' }, { value: 'rp', label: 'RP 模式' }],
+                        value: config.userActs ? 'novel' : 'rp',
+                        onChange: (v) => {
+                            config.userActs = v === 'novel';
+                            if (!config.userActs) config.arcTarget = 'char';
+                            store.commit();
+                            reveal(arcRow, config.userActs);
+                        },
+                    }),
+                }),
+                arcRow,
             ],
         }),
         group({
@@ -332,16 +360,24 @@ function personaPage(shell, store, back) {
     if (picked && !list.some((p) => p.id === picked)) picked = '';
     const descriptions = ctx.powerUserSettings?.persona_descriptions || {};
     const rows = [];
-    const add = (id, title, desc) => rows.push(optionRow({
-        title, desc, selected: picked === id,
-        onSelect: (el) => { picked = id; rows.forEach((r) => r.setAttribute('aria-checked', String(r === el))); },
-    }));
-    add('', '跟随酒馆当前人设', '规划时读取酒馆当时选中的用户人设。');
-    for (const p of list) add(p.id, p.name, clip(descriptions[p.id]?.description || '', 70) || '未填写描述');
+    const heads = [];
+    const add = (id, title, desc, detail) => {
+        const item = expandOption({
+            title, desc, detail, selected: picked === id,
+            onSelect: (head) => { picked = id; heads.forEach((x) => x.setAttribute('aria-checked', String(x === head))); },
+        });
+        heads.push(item.querySelector('.folio-option'));
+        rows.push(item);
+    };
+    add('', '跟随酒馆当前人设', '规划时读取酒馆当时选中的用户人设。', '');
+    for (const p of list) {
+        const full = String(descriptions[p.id]?.description || '').trim();
+        add(p.id, clip(p.name, 24), full ? clip(full, 60) : '未填写描述', full);
+    }
     subPage(shell, store, back, {
         title: '用户人设',
         body: [h('div', { role: 'radiogroup', 'aria-label': '用户人设' },
-            group({ rows, note: '规划人物档案和大纲时使用这里选定的人设。人设在酒馆的「用户设定管理」里新建和修改。' }))],
+            group({ rows, note: '点一行选中；点右侧箭头展开完整描述。规划人物档案和大纲时使用这里选定的人设。' }))],
         apply: () => { config.persona = picked; return ''; },
     });
 }
@@ -380,7 +416,7 @@ async function tagsPage(shell, store, back) {
     }
 
     /** 一个分类展开后的内容：最上面是新增，下面是标签。 */
-    function groupContent(g, onChange, rebuild) {
+    function groupContent(g, onChange, rebuild, hooks) {
         let pending = '';
         const input = textField({ label: `新增标签：${g.name}`, wide: true, placeholder: '标签名', onInput: (v) => { pending = v; } });
         const add = () => {
@@ -398,12 +434,10 @@ async function tagsPage(shell, store, back) {
         input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } });
         const form = h('div', { class: 'folio-row folio-add-form' }, input, button({ label: '添加', onClick: add }));
         form.hidden = true;
-        const addRow = h('div', { class: 'folio-chips' }, h('button', {
-            type: 'button', class: 'folio-chip is-add',
-            onclick: () => { addRow.hidden = true; reveal(form, true); input.focus(); },
-        }, icon('fa-plus'), h('span', { text: '新增' })));
+        // 标题行的「新增」按钮点下后，在内容最上面显示输入行；再点一次收起
+        hooks.toggleForm = () => { reveal(form, form.hidden); if (!form.hidden) input.focus(); };
 
-        const blocks = [addRow, form];
+        const blocks = [form];
         const all = tagsOf(g);
         for (const sub of [...new Set(all.map((t) => t.sub))]) {
             const list = all.filter((t) => t.sub === sub);
@@ -439,11 +473,13 @@ async function tagsPage(shell, store, back) {
     };
     const renderOverview = () => {
         items = tagGroups.map((g) => {
+            const hooks = { toggleForm: () => {} };
             const item = accordion({
                 title: g.name,
                 value: countText(g),
                 open: openGroups.has(g.name),
-                content: () => groupContent(g, refresh, () => item.refresh()),
+                action: { label: `新增标签：${g.name}`, iconName: 'fa-plus', onClick: () => hooks.toggleForm() },
+                content: () => groupContent(g, refresh, () => item.refresh(), hooks),
                 onToggle: (open) => { if (open) openGroups.add(g.name); else openGroups.delete(g.name); },
             });
             return item;

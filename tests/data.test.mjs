@@ -21,7 +21,7 @@ test('已有值不被覆盖，缺的字段补齐', () => {
     assert.equal(out.checkInterval, 8);
     assert.equal(out.planner.mode, 'custom');
     assert.equal(out.planner.custom.url, '');
-    assert.equal(out.checker.mode, 'current');
+    assert.equal(out.checker.mode, 'same');
     assert.equal(out.options.enabled, true);
 });
 
