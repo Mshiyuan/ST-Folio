@@ -6,6 +6,7 @@ import { peekChatState, getChatState, saveChatState, normalizeBudget } from '../
 import { getSettings, saveSettings } from '../settings.js';
 import { loadTags } from '../tags.js';
 import { clip } from './summary.js';
+import { openPersonaGen } from './personaGen.js';
 
 const ENDING_MODE = { user: '自己写', discuss: '和 AI 商量', ai: '交给 AI' };
 
@@ -126,7 +127,7 @@ export function storyRows(shell, home) {
  * 子页：从右侧滑入。返回键和「完成」都会先执行 apply()；
  * apply 返回报错文字时留在本页并显示，返回空则写入并回到列表。
  */
-function subPage(shell, store, back, { title, body, apply }) {
+function subPage(shell, store, back, { title, body, apply, dir = 1 }) {
     const errorSlot = h('div', { class: 'folio-slot' });
     const finish = async () => {
         const problem = apply?.() || '';
@@ -146,7 +147,7 @@ function subPage(shell, store, back, { title, body, apply }) {
         onBack: finish,
         body: [errorSlot, ...body],
         foot: [button({ label: '完成', kind: 'primary', onClick: finish })],
-    }, { dir: 1 });
+    }, { dir });
 }
 
 /* ---------- 开场白 ---------- */
@@ -352,7 +353,7 @@ function endingPage(shell, store, back) {
 
 /* ---------- 用户人设 ---------- */
 
-function personaPage(shell, store, back) {
+function personaPage(shell, store, back, dir = 1) {
     const ctx = SillyTavern.getContext();
     const { config } = store;
     let picked = config.persona || '';
@@ -374,10 +375,23 @@ function personaPage(shell, store, back) {
         const full = String(descriptions[p.id]?.description || '').trim();
         add(p.id, clip(p.name, 24), full ? clip(full, 60) : '未填写描述', full);
     }
+    const reopen = () => personaPage(shell, store, back, -1);
     subPage(shell, store, back, {
         title: '用户人设',
-        body: [h('div', { role: 'radiogroup', 'aria-label': '用户人设' },
-            group({ rows, note: '点一行选中；点右侧箭头展开完整描述。规划人物档案和大纲时使用这里选定的人设。' }))],
+        dir,
+        body: [
+            h('div', { role: 'radiogroup', 'aria-label': '用户人设' },
+                group({ rows, note: '点一行选中；点右侧箭头展开完整描述。规划人物档案和大纲时使用这里选定的人设。' })),
+            group({
+                note: '按想法和当前的角色卡、世界书生成一份新人设，存为酒馆的新用户人设。',
+                rows: [navRow({
+                    title: '生成新人设',
+                    onClick: () => openPersonaGen(shell, reopen, {
+                        onSaved: async (id) => { config.persona = id; await store.commit(); reopen(); },
+                    }),
+                })],
+            }),
+        ],
         apply: () => { config.persona = picked; return ''; },
     });
 }

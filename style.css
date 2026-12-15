@@ -1017,3 +1017,22 @@ dialog.folio-sheet::backdrop {
 .folio-sheet .folio-search .folio-input:not(#\9):not(#\9):is(:hover, :focus, :focus-visible, :active) {
     background-color: var(--folio-fill) !important;
 }
+
+/* 人设草稿：每个模块下面的一行操作（重写、锁定） */
+.folio-sheet .folio-module-actions {
+    min-height: 0;
+    padding-top: 8px;
+    padding-bottom: 8px;
+}
+
+.folio-sheet .folio-module-actions .folio-btn {
+    min-height: 36px;
+    padding: 0 16px;
+    border-radius: 18px;
+    font-size: 0.94em;
+}
+
+.folio-sheet .folio-module-actions .folio-inline {
+    margin: 0;
+    cursor: pointer;
+}

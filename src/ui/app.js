@@ -6,6 +6,7 @@ import { getSettings, saveSettings } from '../settings.js';
 import { hasChat, peekChatState, getChatState, saveChatState } from '../chatState.js';
 import { getStore, storyRows } from './setup.js';
 import { swapPage } from './motion.js';
+import { openPersonaGen } from './personaGen.js';
 
 /** 打开窗口。tab: chat | settings */
 export function openFolio(tab = 'chat') {
@@ -294,7 +295,11 @@ function slotContent(title, text, slot, allowSame, setValue) {
 
 /** 设置页里的「工具」一组（不依赖当前聊天是否启用）。 */
 function toolRows(shell) {
-    return [];
+    return [group({
+        title: '工具',
+        note: '按想法和当前的角色卡、世界书生成一份用户人设，存为酒馆的新用户人设。不需要启用叙事环。',
+        rows: [navRow({ title: '生成用户人设', onClick: () => openPersonaGen(shell, () => showHome(shell, 'settings', { dir: -1 })) })],
+    })];
 }
 
 export { showHome };
