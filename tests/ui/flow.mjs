@@ -10,6 +10,8 @@ const check = (name, ok, extra = '') => { if (!ok) fails.push(`${name} ${extra}`
 const text = (sel) => page.locator(sel).first().innerText();
 const next = async () => { await page.click('.folio-foot .is-primary'); await settle(page, 1300); };
 const folio = () => page.evaluate(() => structuredClone(SillyTavern.getContext().chatMetadata.folio ?? null));
+const start = async () => { await page.locator('.folio-foot .folio-btn', { hasText: /详细设定|修改设定/ }).click(); await settle(page, 1300); };
+const stepTo = async (n) => { await page.locator('.folio-step').nth(n - 1).click(); await settle(page, 1300); };
 const rowByLabel = (label) => page.locator('.folio-row', { has: page.locator('.folio-row-title', { hasText: label }) }).first();
 
 try {
@@ -17,7 +19,9 @@ try {
     await openTestCharacter(page);
     await openFolio(page);
     check('首页空状态', (await text('.folio-empty-title')) === '本聊天未启用');
-    await next();
+    check('魔法棒菜单里排第一', await page.evaluate(() => document.getElementById('extensionsMenu').firstElementChild.id === 'folio_wand_container'));
+    check('扩展设置页不再有入口', (await page.locator('#folio_drawer').count()) === 0);
+    await start();
 
     // 1 开场白：三条开场白加「由 AI 另写」
     check('开场白数量', (await page.locator('.folio-option').count()) === 4);
@@ -49,7 +53,43 @@ try {
     await shot(page, `${tag}-21-budget-filled`);
     await next();
 
-    // 3 结局
+    // 3 风格标签：原处展开、点选、新增、搜索
+    check('到了风格标签步', (await text('.folio-title')) === '风格标签');
+    const acc = (name) => page.locator('.folio-acc', { has: page.locator('.folio-acc-head', { hasText: name }) });
+    await acc('基调与阅读感受').locator('.folio-acc-head').click();
+    await settle(page, 1300);
+    check('展开后仍在同一页', (await text('.folio-title')) === '风格标签');
+    await acc('基调与阅读感受').locator('.folio-chip', { hasText: '治愈' }).first().click();
+    await acc('基调与阅读感受').locator('.folio-chip', { hasText: '冷峻/克制' }).click();
+    check('分类行显示已选数', (await acc('基调与阅读感受').locator('.folio-nav-value').innerText()).includes('已选 2'));
+    await shot(page, `${tag}-23-tag-open`);
+    check('新增按钮在展开内容最上面', await acc('基调与阅读感受').locator('.folio-acc-panel > *').first().locator('.is-add').count() === 1);
+    await acc('基调与阅读感受').locator('.is-add').click();
+    await page.waitForTimeout(900);
+    await acc('基调与阅读感受').locator('input').fill('松弛');
+    await acc('基调与阅读感受').locator('.folio-btn', { hasText: '添加' }).click();
+    await page.waitForTimeout(900);
+    check('新增标签已选中', (await acc('基调与阅读感受').locator('.folio-chip[aria-pressed="true"]', { hasText: '松弛' }).count()) === 1);
+    check('已选汇总', (await page.locator('.folio-group-title', { hasText: '已选 3 个' }).count()) === 1);
+    await acc('人物变化轨迹').locator('.folio-acc-head').click();
+    await settle(page, 1300);
+    await acc('人物变化轨迹').locator('.folio-option', { hasText: '释怀弧' }).first().click();
+    await shot(page, `${tag}-24-tag-arcs`);
+    await acc('基调与阅读感受').locator('.folio-acc-head').click();
+    await settle(page, 900);
+    check('收起后内容隐藏', (await acc('基调与阅读感受').locator('.folio-acc-panel').isVisible()) === false);
+    await page.locator('input[aria-label="搜索标签"]').fill('救赎');
+    await page.waitForTimeout(400);
+    check('搜索有结果', (await page.locator('.folio-tag-results .folio-group').count()) >= 3);
+    await shot(page, `${tag}-25-tag-search`);
+    await page.locator('input[aria-label="搜索标签"]').fill('');
+    await page.waitForTimeout(400);
+    check('清空搜索回到总览', await acc('作品定位').isVisible());
+    check('清空搜索后展开状态保留', await acc('人物变化轨迹').locator('.folio-acc-panel').isVisible());
+    await shot(page, `${tag}-26-tag-overview`);
+    await next();
+
+    // 4 结局
     check('到了结局步', (await text('.folio-title')) === '结局');
     await page.locator('.folio-seg-item', { hasText: '自己写' }).click();
     await page.waitForTimeout(700);
@@ -61,37 +101,8 @@ try {
     await page.locator('dialog.folio-sheet textarea').first().fill('希望是带一点遗憾的结局。');
     check('改动后报错消失', (await page.locator('.folio-message.is-error').count()) === 0);
     await page.locator('input[aria-label="参考小说书名"]').fill('一句顶一万句');
-    await page.locator('textarea[aria-label="喜欢它的原因"]').fill('结尾停得干脆。');
+    check('不再有「喜欢它的原因」', (await page.locator('[aria-label="喜欢它的原因"]').count()) === 0);
     await shot(page, `${tag}-22-ending`);
-    await next();
-
-    // 4 风格标签：进组、点选、搜索、新增
-    await page.locator('.folio-nav', { hasText: '基调与阅读感受' }).click();
-    await settle(page, 1300);
-    await page.locator('.folio-chip', { hasText: '治愈' }).first().click();
-    await page.locator('.folio-chip', { hasText: '冷峻/克制' }).click();
-    await shot(page, `${tag}-23-tag-group`);
-    await page.locator('input[aria-label="新增标签"]').fill('松弛');
-    await page.locator('.folio-btn', { hasText: '添加' }).click();
-    await settle(page, 1300);
-    check('新增标签已选中', (await page.locator('.folio-chip[aria-pressed="true"]', { hasText: '松弛' }).count()) === 1);
-    await page.click('.folio-foot .is-primary');
-    await settle(page, 1300);
-    check('回到标签总览并显示已选', (await page.locator('.folio-group-title', { hasText: '已选 3 个' }).count()) === 1);
-    await page.locator('.folio-nav', { hasText: '人物变化轨迹' }).click();
-    await settle(page, 1300);
-    await page.locator('.folio-option', { hasText: '释怀弧' }).first().click();
-    await shot(page, `${tag}-24-tag-arcs`);
-    await page.locator('.folio-head-side .folio-iconbtn').first().click();
-    await settle(page, 1300);
-    await page.locator('input[aria-label="搜索标签"]').fill('救赎');
-    await page.waitForTimeout(400);
-    check('搜索有结果', (await page.locator('.folio-tag-results .folio-group').count()) >= 3);
-    await shot(page, `${tag}-25-tag-search`);
-    await page.locator('input[aria-label="搜索标签"]').fill('');
-    await page.waitForTimeout(400);
-    check('清空搜索回到总览', await page.locator('.folio-nav', { hasText: '作品定位' }).isVisible());
-    await shot(page, `${tag}-26-tag-overview`);
     await next();
 
     // 5 模式
@@ -106,6 +117,16 @@ try {
     await rowByLabel('盲读模式').locator('.folio-switch').click();
     await shot(page, `${tag}-27-mode`);
     await next();
+
+    // 步骤条：点短横线直接跳转；往后跳时校验当前步
+    await stepTo(2);
+    check('步骤条跳到第 2 步', (await text('.folio-title')) === '楼层');
+    check('跳回后数据仍在', (await rowByLabel('楼层数').locator('input').inputValue()) === '120');
+    await rowByLabel('楼层数').locator('input').fill('');
+    await stepTo(6);
+    check('当前步有错时不能往后跳', (await text('.folio-title')) === '楼层' && (await page.locator('.folio-message.is-error').count()) === 1);
+    await rowByLabel('楼层数').locator('input').fill('120');
+    await stepTo(6);
 
     // 6 确认并保存
     check('到了确认步', (await text('.folio-title')) === '确认');
@@ -137,7 +158,7 @@ try {
 
     // 修改设定：草稿带出已存的值
     await openFolio(page);
-    await next();
+    await start();
     await next();
     check('修改时带出楼层数', (await rowByLabel('楼层数').locator('input').inputValue()) === '120');
     await page.locator('.folio-head-side.is-end .folio-iconbtn').click();
@@ -153,7 +174,7 @@ try {
     await page.evaluate(() => SillyTavern.getContext().executeSlashCommandsWithOptions('/send 你好 | /sendas name={{char}} 你来了。'));
     await page.waitForFunction(() => SillyTavern.getContext().chat.length === 3);
     await openFolio(page);
-    await next();
+    await start();
     check('中途启用的提示', (await text('.folio-message')).includes('已有 3 条消息'));
     await shot(page, `${tag}-30-midway`);
     for (let i = 0; i < 5; i++) await next();
@@ -167,6 +188,22 @@ try {
     check('停用后 status', (await folio())?.status === 'off');
     check('停用后回到空状态', (await text('.folio-empty-title')) === '本聊天未启用');
 
+    // 快速开始：只填楼层数
+    await page.locator('.folio-foot .folio-btn', { hasText: '快速开始' }).click();
+    await settle(page, 1300);
+    const quick = rowByLabel('楼层数').locator('input');
+    await quick.fill('');
+    await next();
+    check('快速开始删空报错', (await text('.folio-message.is-error')).includes('正整数'));
+    await quick.fill('80');
+    check('快速开始改动后报错消失', (await page.locator('.folio-message.is-error').count()) === 0);
+    await shot(page, `${tag}-32-quick`);
+    await next();
+    const q = await folio();
+    check('快速开始已保存', q?.status === 'setup' && q?.config.budget.target === 80 && q?.config.ending.mode === 'ai' && q?.config.opening.mode === 'keep', JSON.stringify([q?.status, q?.config.budget.target, q?.config.opening.mode]));
+    await page.locator('.folio-btn', { hasText: '停用' }).click();
+    await settle(page, 1300);
+
     // 设置页：改动即保存
     await page.locator('.folio-top .folio-seg-item', { hasText: '设置' }).click();
     await settle(page, 1500);
@@ -174,6 +211,16 @@ try {
     await page.waitForTimeout(900);
     await page.locator('.folio-group', { hasText: '规划用模型' }).locator('input[aria-label="模型"]').fill('test-model');
     await shot(page, `${tag}-31-settings-custom`);
+    await page.locator('.folio-seg-item', { hasText: '依次弹入' }).click();
+    await page.waitForTimeout(600);
+    check('页面切换方式已保存', await page.evaluate(() => SillyTavern.getContext().extensionSettings.folio.ui.pageMotion === 'spring'));
+    await page.locator('.folio-top .folio-seg-item', { hasText: '本聊天' }).click();
+    await settle(page, 1500);
+    check('依次弹入方式下能切页', (await text('.folio-empty-title')) === '本聊天未启用');
+    await page.locator('.folio-top .folio-seg-item', { hasText: '设置' }).click();
+    await settle(page, 1500);
+    await page.locator('.folio-seg-item', { hasText: '平滑滑动' }).click();
+    await page.waitForTimeout(600);
     const s1 = await page.evaluate(() => structuredClone(SillyTavern.getContext().extensionSettings.folio));
     check('设置已写入', s1.planner.mode === 'custom' && s1.planner.custom.model === 'test-model');
     // 还原设置

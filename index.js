@@ -14,27 +14,13 @@ function addWandEntry() {
         h('div', { class: 'fa-solid fa-book-open extensionsMenuExtensionButton' }),
         h('span', { text: '叙事环' }));
     item.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFolio('chat'); } });
-    menu.append(h('div', { id: 'folio_wand_container', class: 'extension_container' }, item));
-}
-
-/** 扩展设置页里的入口：设置都在「叙事环」窗口内，这里只放一个打开按钮。 */
-function addDrawerEntry() {
-    const host = document.getElementById('extensions_settings2');
-    if (!host || document.getElementById('folio_drawer')) return;
-    const open = h('div', { class: 'menu_button menu_button_icon interactable', tabindex: '0', role: 'button', onclick: () => openFolio('settings') },
-        h('i', { class: 'fa-solid fa-sliders' }), h('span', { text: '打开设置' }));
-    host.append(h('div', { id: 'folio_drawer', class: 'inline-drawer' },
-        h('div', { class: 'inline-drawer-toggle inline-drawer-header' },
-            h('b', { text: '叙事环 Folio' }),
-            h('div', { class: 'inline-drawer-icon fa-solid fa-circle-chevron-down down' })),
-        h('div', { class: 'inline-drawer-content' },
-            h('div', { class: 'folio-drawer-entry' }, h('span', { text: '设置在「叙事环」窗口内，也可以从输入框旁的魔法棒菜单打开。' }), open))));
+    // 放在菜单最前面，方便找
+    menu.prepend(h('div', { id: 'folio_wand_container', class: 'extension_container' }, item));
 }
 
 function init() {
     getSettings();
     addWandEntry();
-    addDrawerEntry();
     console.log(LOG, '已加载');
 }
 

@@ -1,12 +1,14 @@
-// 启用向导：六步，一屏一步。改动先写在草稿里，最后一步保存。
-import { h, reveal } from './dom.js';
-import { group, row, toggle, segmented, textField, textArea, button, chip, optionRow, navRow, message } from './controls.js';
+// 启用向导：六步，一屏一步，可从步骤条直接跳转。改动先写在草稿里，最后一步保存。
+import { h, reveal, stagger, icon } from './dom.js';
+import { group, row, toggle, segmented, textField, textArea, button, chip, optionRow, accordion, message } from './controls.js';
+import { createIndicator } from './motion.js';
 import { peekChatState, getChatState, saveChatState, normalizeBudget } from '../chatState.js';
 import { getSettings, saveSettings } from '../settings.js';
 import { loadTags } from '../tags.js';
 import { summarize, clip } from './summary.js';
 
-const STEPS = ['开场白', '楼层', '结局', '风格标签', '模式', '确认'];
+const STEPS = ['开场白', '楼层', '风格标签', '结局', '模式', '确认'];
+const AT = { budget: 1, tags: 2, ending: 3, mode: 4 };
 
 /** 开始向导。onDone 在保存或退出后调用。 */
 export async function startWizard(shell, onDone) {
@@ -16,7 +18,8 @@ export async function startWizard(shell, onDone) {
     const midway = ctx.chat.length > 1;
     const saved = peekChatState();
     const draft = structuredClone(saved.config);
-    const flexTouched = saved.status !== 'off' && draft.budget.flex;
+    // 用户手填过最早、最晚楼之后，不再按楼层数自动推算（离开这一步再回来也算）
+    let touched = saved.status !== 'off' && draft.budget.flex;
     const tagGroups = await loadTags();
 
     if (midway) draft.opening.mode = 'keep';
@@ -24,48 +27,58 @@ export async function startWizard(shell, onDone) {
     if (draft.opening.index >= greetings.length) draft.opening.index = 0;
 
     let step = 0;
-    let error = '';
+    let errorSlot = h('div', { class: 'folio-slot' });
+
+    // 步骤条：六个短横线按钮，点哪个到哪一步；整个向导共用同一条，指示器连续滑动
+    const stepButtons = STEPS.map((name, i) => h('button', {
+        type: 'button', class: 'folio-step', 'aria-label': `第 ${i + 1} 步：${name}`, title: name, onclick: () => goTo(i),
+    }));
+    const stepBar = h('nav', { class: 'folio-steps', 'aria-label': '步骤' }, stepButtons);
+    const stepIndicator = createIndicator(stepBar, { inset: 6, height: 6 });
+
+    /** 在当前页顶部显示报错，不重画整页；用户下一次改动这一页的内容时消失。 */
+    function showError(text) {
+        const slot = errorSlot;
+        slot.replaceChildren(stagger([message(text, 'error')])[0]);
+        shell.page?.scrollTo({ top: 0 });
+        const clear = () => { slot.replaceChildren(); shell.body.removeEventListener('input', clear); shell.body.removeEventListener('click', clear); };
+        // 等这一次点击结束后再开始监听，否则点「下一步」本身就会把报错清掉
+        setTimeout(() => { shell.body.addEventListener('input', clear); shell.body.addEventListener('click', clear); }, 0);
+    }
 
     const show = (opts) => {
-        const view = [stepOpening, stepBudget, stepEnding, stepTags, stepMode, stepConfirm][step]();
+        const view = [stepOpening, stepBudget, stepTags, stepEnding, stepMode, stepConfirm][step]();
         const last = step === STEPS.length - 1;
-        // 报错在用户下一次改动这一步的内容时消失
-        const errorEl = error ? message(error, 'error') : null;
-        if (errorEl) {
-            const clear = () => { error = ''; errorEl.remove(); shell.body.removeEventListener('input', clear); shell.body.removeEventListener('click', clear); };
-            shell.body.addEventListener('input', clear);
-            shell.body.addEventListener('click', clear);
-        }
+        errorSlot = h('div', { class: 'folio-slot' });
+        stepButtons.forEach((b, i) => { if (i === step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current'); });
+        stepIndicator.moveTo(stepButtons[step], Boolean(opts?.dir));
         shell.setView({
             title: STEPS[step],
             subtitle: `第 ${step + 1} 步，共 ${STEPS.length} 步`,
-            onBack: () => (step === 0 ? onDone() : go(-1)),
-            top: progress(),
-            body: [errorEl, ...view],
+            onBack: () => (step === 0 ? onDone(-1) : goTo(step - 1)),
+            top: stepBar,
+            body: [errorSlot, ...view],
             foot: [
-                step > 0 && button({ label: '上一步', onClick: () => go(-1) }),
-                button({ label: last ? '保存设定' : '下一步', kind: 'primary', onClick: () => (last ? save() : go(1)) }),
+                step > 0 && button({ label: '上一步', onClick: () => goTo(step - 1) }),
+                button({ label: last ? '保存设定' : '下一步', kind: 'primary', onClick: () => (last ? save() : goTo(step + 1)) }),
             ],
         }, opts);
     };
 
-    function progress() {
-        return h('div', { class: 'folio-progress', role: 'img', 'aria-label': `第 ${step + 1} 步，共 ${STEPS.length} 步` },
-            STEPS.map((_, i) => h('span', { class: `folio-progress-dot${i <= step ? ' is-done' : ''}` })));
-    }
-
-    function go(delta) {
-        error = '';
-        if (delta > 0) {
-            error = validate(step);
-            if (error) { show({ instant: true }); return; }
+    /** 到第 index 步。往后走时先校验当前这一步。 */
+    function goTo(index) {
+        if (index === step) return;
+        if (index > step) {
+            const problem = validate(step);
+            if (problem) { showError(problem); return; }
         }
-        step = Math.max(0, Math.min(STEPS.length - 1, step + delta));
-        show();
+        const dir = index > step ? 1 : -1;
+        step = index;
+        show({ dir });
     }
 
     function validate(index) {
-        if (index === 1) {
+        if (index === AT.budget) {
             const res = normalizeBudget(draft.budget);
             if (!res.ok) return res.error;
             draft.budget = res.budget;
@@ -76,10 +89,10 @@ export async function startWizard(shell, onDone) {
                 draft.converge.floors = n;
             }
         }
-        if (index === 2 && draft.ending.mode === 'user' && !draft.ending.text.trim()) {
+        if (index === AT.ending && draft.ending.mode === 'user' && !draft.ending.text.trim()) {
             return '选择「自己写」时需要填写结局。';
         }
-        if (index === 4 && draft.multi.enabled && draft.multi.countMode === 'user') {
+        if (index === AT.mode && draft.multi.enabled && draft.multi.countMode === 'user') {
             const n = Number(draft.multi.count);
             if (!Number.isInteger(n) || n < 2 || n > 9) return '结局数量须为 2 到 9 的整数。';
             draft.multi.count = n;
@@ -88,9 +101,9 @@ export async function startWizard(shell, onDone) {
     }
 
     async function save() {
-        for (const i of [1, 2, 4]) {
+        for (const i of [AT.budget, AT.ending, AT.mode]) {
             const problem = validate(i);
-            if (problem) { step = i; error = problem; show(); return; }
+            if (problem) { step = i; show({ dir: -1 }); showError(problem); return; }
         }
         const state = getChatState();
         state.config = structuredClone(draft);
@@ -99,7 +112,8 @@ export async function startWizard(shell, onDone) {
             state.startFloor = midway ? ctx.chat.length : 0;
         }
         await saveChatState();
-        onDone();
+        stepIndicator.destroy();
+        onDone(1);
     }
 
     /* ---------- 1 开场白 ---------- */
@@ -136,7 +150,6 @@ export async function startWizard(shell, onDone) {
     /* ---------- 2 楼层 ---------- */
     function stepBudget() {
         const b = draft.budget;
-        let touched = flexTouched;
         const minField = textField({ label: '最早结局楼', number: true, value: b.min, onInput: (v) => { b.min = v; touched = true; } });
         const maxField = textField({ label: '最晚结局楼', number: true, value: b.max, onInput: (v) => { b.max = v; touched = true; } });
         const minRow = row({ label: '最早结局楼', control: minField });
@@ -194,7 +207,7 @@ export async function startWizard(shell, onDone) {
         ];
     }
 
-    /* ---------- 3 结局 ---------- */
+    /* ---------- 4 结局 ---------- */
     function stepEnding() {
         const e = draft.ending;
         const hints = {
@@ -208,8 +221,7 @@ export async function startWizard(shell, onDone) {
             title: '参考小说',
             note: '可留空。',
             rows: [
-                row({ label: '书名', stack: true, control: textField({ label: '参考小说书名', wide: true, value: e.reference, onInput: (v) => { e.reference = v; } }) }),
-                row({ label: '喜欢它的原因', stack: true, control: textArea({ label: '喜欢它的原因', rows: 3, value: e.referenceWhy, onInput: (v) => { e.referenceWhy = v; } }) }),
+                row({ stack: true, control: textField({ label: '参考小说书名', wide: true, placeholder: '书名', value: e.reference, onInput: (v) => { e.reference = v; } }) }),
             ],
         });
         refGroup.hidden = e.mode === 'user';
@@ -238,7 +250,7 @@ export async function startWizard(shell, onDone) {
         ];
     }
 
-    /* ---------- 4 风格标签 ---------- */
+    /* ---------- 3 风格标签 ---------- */
     const settings = getSettings();
     const isSelected = (g, s, n) => draft.tags.some((t) => t.g === g && t.s === s && t.n === n);
     const setSelected = (g, s, n, on) => {
@@ -264,31 +276,85 @@ export async function startWizard(shell, onDone) {
         return chip({ label: t.name, pressed: isSelected(g.name, t.sub, t.name), onToggle: (on) => { setSelected(g.name, t.sub, t.name, on); onChange?.(); } });
     }
 
+    const openGroups = new Set();   // 展开着的分类，换步骤再回来时保持原样
+
+    /** 一个分类展开后的内容：最上面是新增，下面是标签。 */
+    function groupContent(g, onChange, rebuild) {
+        let pending = '';
+        const input = textField({ label: `新增标签：${g.name}`, wide: true, placeholder: '标签名', onInput: (v) => { pending = v; } });
+        const add = () => {
+            const name = pending.trim();
+            if (!name) { input.focus(); return; }
+            if (!tagsOf(g).some((t) => t.name === name)) {
+                settings.customTags[g.name] = [...(settings.customTags[g.name] || []), name];
+                saveSettings();
+            }
+            const sub = tagsOf(g).find((t) => t.name === name)?.sub ?? '自定义';
+            setSelected(g.name, sub, name, true);
+            onChange();
+            rebuild();
+        };
+        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+        const form = h('div', { class: 'folio-row folio-add-form' }, input, button({ label: '添加', onClick: add }));
+        form.hidden = true;
+        const addButton = h('button', {
+            type: 'button', class: 'folio-chip is-add',
+            onclick: () => { addRow.hidden = true; reveal(form, true); input.focus(); },
+        }, icon('fa-plus'), h('span', { text: '新增' }));
+        const addRow = h('div', { class: 'folio-chips' }, addButton);
+
+        const blocks = [addRow, form];
+        const all = tagsOf(g);
+        for (const sub of [...new Set(all.map((t) => t.sub))]) {
+            const tags = all.filter((t) => t.sub === sub);
+            const plain = tags.filter((t) => !t.desc);
+            const rich = tags.filter((t) => t.desc);
+            if (sub) blocks.push(h('p', { class: 'folio-acc-sub', text: sub }));
+            if (plain.length) blocks.push(h('div', { class: 'folio-chips' }, plain.map((t) => tagControl(g, t, onChange))));
+            blocks.push(...rich.map((t) => tagControl(g, t, onChange)));
+        }
+        return blocks;
+    }
+
     function stepTags() {
         if (!tagGroups.length) return [message('标签库读取失败。可以跳过这一步。', 'error')];
 
         const results = h('div', { class: 'folio-tag-results' });
         const overview = h('div', { class: 'folio-tag-overview' });
+        const picked = h('div', { class: 'folio-tag-picked' });
+        const countOf = (g) => draft.tags.filter((t) => t.g === g.name).length;
+        const countText = (g) => (countOf(g) ? `已选 ${countOf(g)}` : '');
+        let items = [];
+
+        // 「已选」放在分类下面：点选标签时上面的内容不会被挤动
+        const renderPicked = () => {
+            picked.replaceChildren(...(draft.tags.length ? [group({
+                title: `已选 ${draft.tags.length} 个`,
+                note: '点一下取消。',
+                rows: [h('div', { class: 'folio-chips' }, draft.tags.map((t) => chip({
+                    label: t.n, pressed: true, title: t.s ? `${t.g} · ${t.s}` : t.g,
+                    onToggle: () => { setSelected(t.g, t.s, t.n, false); refresh(); items.forEach((it) => it.refresh()); },
+                })))],
+            })] : []));
+        };
+        const refresh = () => {
+            items.forEach((it, i) => it.setValue(countText(tagGroups[i])));
+            renderPicked();
+        };
 
         const renderOverview = () => {
-            const picked = draft.tags.length
-                ? group({
-                    title: `已选 ${draft.tags.length} 个`,
-                    rows: [h('div', { class: 'folio-chips' }, draft.tags.map((t) => chip({
-                        label: t.n, pressed: true, title: t.s ? `${t.g} · ${t.s}` : t.g,
-                        onToggle: () => { setSelected(t.g, t.s, t.n, false); renderOverview(); },
-                    })))],
-                })
-                : null;
-            const list = group({
-                title: '分类',
-                note: '每组可多选，也可以不选。',
-                rows: tagGroups.map((g) => {
-                    const count = draft.tags.filter((t) => t.g === g.name).length;
-                    return navRow({ title: g.name, value: count ? `已选 ${count}` : '', onClick: () => showTagGroup(g) });
-                }),
+            items = tagGroups.map((g) => {
+                const item = accordion({
+                    title: g.name,
+                    value: countText(g),
+                    open: openGroups.has(g.name),
+                    content: () => groupContent(g, refresh, () => item.refresh()),
+                    onToggle: (open) => { if (open) openGroups.add(g.name); else openGroups.delete(g.name); },
+                });
+                return item;
             });
-            overview.replaceChildren(...[picked, list].filter(Boolean));
+            overview.replaceChildren(group({ title: '分类', note: '点分类展开。每组可多选，也可以不选。', rows: items }), picked);
+            renderPicked();
         };
 
         const search = textField({
@@ -314,50 +380,6 @@ export async function startWizard(shell, onDone) {
         results.hidden = true;
         renderOverview();
         return [h('div', { class: 'folio-search' }, search), overview, results];
-    }
-
-    /** 某一组的标签页。 */
-    function showTagGroup(g) {
-        const body = [];
-        const subs = [...new Set(tagsOf(g).map((t) => t.sub))];
-        for (const sub of subs) {
-            const tags = tagsOf(g).filter((t) => t.sub === sub);
-            const plain = tags.filter((t) => !t.desc);
-            const rich = tags.filter((t) => t.desc);
-            body.push(group({
-                title: sub || null,
-                rows: [plain.length && h('div', { class: 'folio-chips' }, plain.map((t) => tagControl(g, t))), ...rich.map((t) => tagControl(g, t))].filter(Boolean),
-            }));
-        }
-
-        let pending = '';
-        const input = textField({ label: '新增标签', wide: true, placeholder: '新增标签', onInput: (v) => { pending = v; } });
-        const add = () => {
-            const name = pending.trim();
-            if (!name) return;
-            const exists = tagsOf(g).some((t) => t.name === name);
-            if (!exists) {
-                settings.customTags[g.name] = [...(settings.customTags[g.name] || []), name];
-                saveSettings();
-            }
-            const sub = tagsOf(g).find((t) => t.name === name)?.sub ?? '自定义';
-            setSelected(g.name, sub, name, true);
-            showTagGroup(g);
-        };
-        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
-        body.push(group({
-            title: '新增',
-            note: '新增的标签会保留在这一组里，其他聊天也能选。',
-            rows: [h('div', { class: 'folio-row is-stack' }, h('div', { class: 'folio-inline is-fill' }, input, button({ label: '添加', onClick: add })))],
-        }));
-
-        shell.setView({
-            title: g.name,
-            subtitle: '风格标签',
-            onBack: () => show(),
-            body,
-            foot: [button({ label: '完成', kind: 'primary', onClick: () => show() })],
-        });
     }
 
     /* ---------- 5 模式 ---------- */
@@ -409,5 +431,5 @@ export async function startWizard(shell, onDone) {
         ];
     }
 
-    show();
+    show({ dir: 1 });
 }

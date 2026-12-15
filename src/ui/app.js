@@ -3,11 +3,10 @@ import { h, append, stagger, reveal, icon } from './dom.js';
 import { openSheet } from './sheet.js';
 import { group, row, toggle, segmented, textField, selectField, button, iconButton, message } from './controls.js';
 import { getSettings, saveSettings } from '../settings.js';
-import { hasChat, peekChatState, getChatState, saveChatState } from '../chatState.js';
+import { hasChat, peekChatState, getChatState, saveChatState, defaultChatState, normalizeBudget } from '../chatState.js';
 import { summarize } from './summary.js';
 import { startWizard } from './wizard.js';
-
-const EXIT_MS = 220;
+import { swapPage } from './motion.js';
 
 /** 打开窗口。tab: chat | settings */
 export function openFolio(tab = 'chat') {
@@ -35,42 +34,49 @@ function createShell(panel, sheet) {
     const foot = h('footer', { class: 'folio-foot' });
     panel.append(head, top, body, foot);
 
-    let first = true;
-    let token = 0;
-
-    function fill(view) {
-        title.textContent = view.title;
-        subtitle.textContent = view.subtitle || '';
-        subtitle.hidden = !view.subtitle;
-        backSlot.replaceChildren(...(view.onBack ? [iconButton({ iconName: 'fa-chevron-left', label: '返回', onClick: view.onBack })] : []));
-        top.replaceChildren(...(view.top ? [view.top] : []));
-        top.hidden = !view.top;
-        body.replaceChildren();
-        append(body, stagger((view.body || []).flat().filter(Boolean)));
-        body.scrollTop = 0;
-        foot.replaceChildren();
-        append(foot, view.foot || []);
-        foot.hidden = !(view.foot && view.foot.length);
-        body.classList.remove('is-leaving');
-    }
+    let page = null;
+    let topNode = null;
 
     const shell = {
         sheet,
         body,
-        setView(view, { instant = false } = {}) {
-            token += 1;
-            const mine = token;
-            if (first || instant) {
-                first = false;
-                fill(view);
-                return;
+        /** 当前页（滚动容器）。 */
+        get page() { return page; },
+        /**
+         * 换整屏内容。dir: 1 向前、-1 向后、0 同级。
+         * 标题栏和底栏立即换，内容区按设置里的「页面切换」过渡；新页一开始就在场，中间不留空白。
+         */
+        setView(view, { dir = 0, instant = false } = {}) {
+            const mode = getSettings().ui.pageMotion;
+            title.textContent = view.title;
+            subtitle.textContent = view.subtitle || '';
+            subtitle.hidden = !view.subtitle;
+            backSlot.replaceChildren(...(view.onBack ? [iconButton({ iconName: 'fa-chevron-left', label: '返回', onClick: view.onBack })] : []));
+            // 顶栏是同一个元素时不动它，里面的指示器才能连续地动
+            if ((view.top || null) !== topNode) {
+                topNode = view.top || null;
+                top.replaceChildren(...(topNode ? [topNode] : []));
+                top.hidden = !topNode;
             }
-            body.classList.add('is-leaving');
-            setTimeout(() => {
-                if (mine !== token) return;
-                fill(view);
+            foot.replaceChildren();
+            append(foot, view.foot || []);
+            foot.hidden = !(view.foot && view.foot.length);
+
+            const items = (view.body || []).flat().filter(Boolean);
+            const first = !page;
+            const animateItems = !instant && (first || mode === 'spring');
+            const next = h('div', { class: 'folio-page' }, animateItems ? stagger(items) : items);
+            // 上一次切换还没结束时，先把更早的旧页清掉
+            for (const old of [...body.children]) if (old !== page) old.remove();
+            const prev = page;
+            page = next;
+            if (instant || first) {
+                prev?.remove();
+                body.append(next);
+            } else {
+                swapPage(body, prev, next, { mode, dir });
                 title.focus({ preventScroll: true });
-            }, EXIT_MS);
+            }
         },
     };
     return shell;
@@ -79,14 +85,18 @@ function createShell(panel, sheet) {
 /* ---------- 首页 ---------- */
 
 function showHome(shell, tab = 'chat', opts) {
-    const tabs = segmented({
-        label: '页面',
-        options: [{ value: 'chat', label: '本聊天' }, { value: 'settings', label: '设置' }],
-        value: tab,
-        onChange: (next) => showHome(shell, next),
-    });
+    // 两个标签页共用同一条标签栏，切换时指示器连续滑过去
+    if (!shell.homeTabs || (!opts?.fromTabs && shell.homeTab !== tab)) {
+        shell.homeTabs = segmented({
+            label: '页面',
+            options: [{ value: 'chat', label: '本聊天' }, { value: 'settings', label: '设置' }],
+            value: tab,
+            onChange: (next) => showHome(shell, next, { dir: next === 'settings' ? 1 : -1, fromTabs: true }),
+        });
+    }
+    shell.homeTab = tab;
     const view = tab === 'settings' ? settingsView() : chatView(shell);
-    shell.setView({ title: '叙事环', top: tabs, ...view }, opts);
+    shell.setView({ title: '叙事环', top: shell.homeTabs, ...view }, opts);
 }
 
 function emptyState(iconName, title, text) {
@@ -113,9 +123,12 @@ function chatView(shell) {
         return {
             body: [
                 emptyState('fa-book-open', '本聊天未启用',
-                    '启用后，先设定楼层、结局和风格，再由 AI 规划大纲与伏笔，在设定楼层内把故事写完。'),
+                    '启用后，由 AI 规划大纲与伏笔，在设定楼层内把故事写完。快速开始只填楼层数，其余用默认值；详细设定可逐项调整。'),
             ],
-            foot: [button({ label: '开始设定', kind: 'primary', onClick: () => startWizard(shell, () => showHome(shell, 'chat')) })],
+            foot: [
+                button({ label: '详细设定', onClick: () => startWizard(shell, (dir = -1) => showHome(shell, 'chat', { dir })) }),
+                button({ label: '快速开始', kind: 'primary', onClick: () => quickStart(shell) }),
+            ],
         };
     }
 
@@ -139,9 +152,57 @@ function chatView(shell) {
                     showHome(shell, 'chat');
                 },
             }),
-            button({ label: '修改设定', kind: 'primary', onClick: () => startWizard(shell, () => showHome(shell, 'chat')) }),
+            button({ label: '修改设定', kind: 'primary', onClick: () => startWizard(shell, (dir = -1) => showHome(shell, 'chat', { dir })) }),
         ],
     };
+}
+
+/* ---------- 快速开始：只填楼层数，其余用默认值 ---------- */
+
+function quickStart(shell) {
+    const ctx = SillyTavern.getContext();
+    const midway = ctx.chat.length > 1;
+    const config = defaultChatState().config;
+    if (midway) config.opening.mode = 'keep';
+    let target = String(config.budget.target);
+    const errorSlot = h('div', { class: 'folio-slot' });
+    const back = () => showHome(shell, 'chat', { dir: -1 });
+
+    async function save() {
+        const res = normalizeBudget({ target, flex: false });
+        if (!res.ok) {
+            errorSlot.replaceChildren(stagger([message(res.error, 'error')])[0]);
+            return;
+        }
+        const state = getChatState();
+        state.config = { ...config, budget: res.budget };
+        state.status = 'setup';
+        state.startFloor = midway ? ctx.chat.length : 0;
+        await saveChatState();
+        showHome(shell, 'chat', { dir: 1 });
+    }
+
+    const items = summarize(config, { greetingCount: 1 }).filter((it) => it.label !== '楼层');
+    shell.setView({
+        title: '快速开始',
+        onBack: back,
+        body: [
+            errorSlot,
+            group({
+                title: '楼层预算',
+                note: midway
+                    ? `当前聊天已有 ${ctx.chat.length} 条消息，它们作为前言。楼层从 #${ctx.chat.length} 楼起算，用户和 AI 的消息都计入。`
+                    : '用户和 AI 的消息都计入。',
+                rows: [row({ label: '楼层数', control: textField({ label: '楼层数', number: true, value: target, onInput: (v) => { target = v; errorSlot.replaceChildren(); } }) })],
+            }),
+            group({
+                title: '其余用默认值',
+                note: '保存后可在「修改设定」里逐项调整。',
+                rows: items.map((it) => row({ label: it.label, control: h('span', { class: 'folio-value', text: it.value }) })),
+            }),
+        ],
+        foot: [button({ label: '保存设定', kind: 'primary', onClick: save })],
+    }, { dir: 1 });
 }
 
 /* ---------- 设置页（全局） ---------- */
@@ -254,6 +315,21 @@ function settingsView() {
                     }),
                     customMarker,
                     row({ label: '成就音效', hint: '多结局模式达成结局时播放', control: toggle({ label: '成就音效', checked: s.achievementSound, onChange: (v) => { s.achievementSound = v; saveSettings(); } }) }),
+                ],
+            }),
+            group({
+                title: '界面',
+                rows: [
+                    row({
+                        label: '页面切换',
+                        stack: true,
+                        control: segmented({
+                            label: '页面切换的动效',
+                            options: [{ value: 'slide', label: '平滑滑动' }, { value: 'spring', label: '依次弹入' }],
+                            value: s.ui.pageMotion,
+                            onChange: (v) => { s.ui.pageMotion = v; saveSettings(); },
+                        }),
+                    }),
                 ],
             }),
         ],

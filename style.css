@@ -20,9 +20,10 @@
     --folio-fg: rgb(220 220 210);
     --folio-accent: rgb(225 138 36);
     --folio-on-accent: rgb(23 23 23);
-    --folio-fill: color-mix(in srgb, var(--folio-fg) 7%, var(--folio-surface));
-    --folio-fill-2: color-mix(in srgb, var(--folio-fg) 14%, var(--folio-surface));
-    --folio-raised: color-mix(in srgb, var(--folio-fg) 26%, var(--folio-surface));
+    /* 色块不用纯灰：在底色上叠一点文字色，再叠主题强调色，色相跟着主题走 */
+    --folio-fill: color-mix(in srgb, var(--folio-accent) 10%, color-mix(in srgb, var(--folio-fg) 4%, var(--folio-surface)));
+    --folio-fill-2: color-mix(in srgb, var(--folio-accent) 20%, color-mix(in srgb, var(--folio-fg) 7%, var(--folio-surface)));
+    --folio-raised: color-mix(in srgb, var(--folio-accent) 32%, color-mix(in srgb, var(--folio-fg) 16%, var(--folio-surface)));
     --folio-muted: color-mix(in srgb, var(--folio-fg) 66%, var(--folio-surface));
     --folio-danger: color-mix(in srgb, rgb(235 87 87) 78%, var(--folio-fg));
 
@@ -60,6 +61,8 @@ dialog.folio-sheet {
     font-size: max(14px, var(--mainFontSize, 15px));
     line-height: 1.45;
     text-align: left;
+    /* 宿主主题常给文字加阴影，放在色块上会发虚 */
+    text-shadow: none;
 }
 
 dialog.folio-sheet[open] {
@@ -187,8 +190,16 @@ dialog.folio-sheet::backdrop {
     padding: 6px var(--folio-pad) 10px;
 }
 
+/* 内容区是一个视口，里面一页一页地换（见 src/ui/motion.js 的 swapPage） */
 .folio-body {
     grid-row: 3;
+    position: relative;
+    overflow: hidden;
+}
+
+.folio-page {
+    position: absolute;
+    inset: 0;
     padding: 10px var(--folio-pad) 24px;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -196,9 +207,8 @@ dialog.folio-sheet::backdrop {
     scrollbar-color: var(--folio-fill-2) transparent;
 }
 
-.folio-body.is-leaving {
-    opacity: 0;
-    transition: opacity var(--folio-exit-ms) var(--folio-exit);
+.folio-slot:empty {
+    display: none;
 }
 
 .folio-foot {
@@ -216,20 +226,53 @@ dialog.folio-sheet::backdrop {
 
 /* ---------- 进度 ---------- */
 
-.folio-progress {
+/* 步骤条：每个按钮中间一条短横线，选中的那条由指示器盖住 */
+.folio-steps {
+    position: relative;
     display: flex;
-    gap: 6px;
+    margin: 0 -6px;
 }
 
-.folio-progress-dot {
+.folio-sheet .folio-step {
+    position: relative;
     flex: 1 1 0;
-    height: 4px;
-    border-radius: 2px;
-    background: var(--folio-fill-2);
+    height: 32px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    cursor: pointer;
 }
 
-.folio-progress-dot.is-done {
+.folio-step::before {
+    content: "";
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    top: 50%;
+    height: 6px;
+    margin-top: -3px;
+    border-radius: 3px;
+    background: var(--folio-fill-2);
+    transition: transform var(--folio-release-ms) var(--folio-spring-release);
+}
+
+.folio-step:active::before {
+    transform: var(--folio-press);
+    transition: transform var(--folio-press-ms) ease-out;
+}
+
+/* 选中指示器：位置、宽高由脚本逐帧写入（拉伸吸附 + 弹性回弹） */
+.folio-ind {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
     background: var(--folio-accent);
+    pointer-events: none;
+    will-change: transform, width, height;
 }
 
 /* ---------- 分组与行 ---------- */
@@ -325,6 +368,34 @@ dialog.folio-sheet::backdrop {
     justify-content: stretch;
 }
 
+/* 整行就是一个控件时，这一行的色块就是控件的底，不再套一层 */
+.folio-sheet .folio-row.is-seg.is-bare {
+    min-height: 0;
+    padding: 6px 0;
+}
+
+.folio-sheet .folio-row.is-field.is-bare {
+    min-height: 0;
+    padding: 0;
+}
+
+.folio-sheet .folio-row.is-field .folio-input {
+    background: transparent !important;
+    border-radius: 0;
+    padding: 4px 0;
+    min-height: 32px;
+    outline: none;
+}
+
+.folio-sheet .folio-row.is-field.is-bare .folio-input {
+    padding: 14px var(--folio-pad);
+    min-height: 54px;
+}
+
+.folio-sheet .folio-row.is-field:has(.folio-input:focus-visible) {
+    box-shadow: inset 0 0 0 2px var(--folio-accent);
+}
+
 .folio-row.is-stack > .folio-row-control > * {
     flex: 1 1 auto;
 }
@@ -374,7 +445,7 @@ dialog.folio-sheet::backdrop {
     transition: transform var(--folio-press-ms) ease-out;
 }
 
-.folio-sheet :is(.folio-btn, .folio-chip, .folio-iconbtn, .folio-seg-item, .folio-switch, .folio-option, .folio-nav, .folio-input):focus-visible {
+.folio-sheet :is(.folio-btn, .folio-chip, .folio-iconbtn, .folio-seg-item, .folio-step, .folio-switch, .folio-option, .folio-nav, .folio-input):focus-visible {
     outline: 2px solid var(--folio-accent);
     outline-offset: 2px;
 }
@@ -501,31 +572,32 @@ dialog.folio-sheet::backdrop {
     display: grid;
     grid-template-columns: repeat(var(--n), minmax(0, 1fr));
     width: 100%;
-    padding: 3px;
-    border-radius: 12px;
-    background: var(--folio-fill-2);
+    /* 指示器左右各内缩 6px，上下也留 6px，四边间距一致 */
+    padding: 6px 0;
+    border-radius: 25px;
+    background: var(--folio-fill);
 }
 
-.folio-seg-thumb {
-    position: absolute;
-    top: 3px;
-    bottom: 3px;
-    left: 3px;
-    width: calc((100% - 6px) / var(--n));
-    border-radius: 9px;
-    background: var(--folio-raised);
-    box-shadow: 0 2px 8px -2px rgb(0 0 0 / 0.3);
-    transform: translateX(calc(var(--i, 0) * 100%));
-    transition: transform var(--folio-release-ms) var(--folio-spring-release);
+/* 放在行里的分段选择不带自己的底，行的色块就是它的底；左右外扩 6px，让指示器和行里的文字左对齐 */
+.folio-row .folio-seg {
+    padding: 0;
+    margin: 0 -6px;
+    width: calc(100% + 12px);
+    background: transparent;
+}
+
+.folio-row.is-bare .folio-seg {
+    margin: 0;
+    width: 100%;
 }
 
 .folio-sheet .folio-seg-item {
     position: relative;
     min-height: 38px;
     margin: 0;
-    padding: 4px 6px;
+    padding: 4px 12px;
     border: 0;
-    border-radius: 9px;
+    border-radius: 19px;
     background: transparent;
     color: var(--folio-muted);
     font: inherit;
@@ -537,7 +609,7 @@ dialog.folio-sheet::backdrop {
 }
 
 .folio-sheet .folio-seg-item[aria-checked="true"] {
-    color: var(--folio-fg);
+    color: var(--folio-on-accent);
     font-weight: 600;
 }
 
@@ -639,6 +711,66 @@ dialog.folio-sheet::backdrop {
     font-size: 0.8em;
 }
 
+/* ---------- 可展开的行 ---------- */
+
+.folio-acc {
+    display: grid;
+    gap: 2px;
+}
+
+.folio-acc-head .folio-icon {
+    transition: transform var(--folio-release-ms) var(--folio-spring-release);
+}
+
+.folio-acc-head[aria-expanded="true"] .folio-icon {
+    transform: rotate(90deg);
+}
+
+.folio-acc-panel {
+    display: grid;
+    gap: 2px;
+}
+
+.folio-sheet .folio-acc-sub {
+    margin: 0;
+    padding: 12px var(--folio-pad) 6px;
+    background: var(--folio-fill);
+    border-radius: 3px;
+    font-size: 0.86em;
+    font-weight: 600;
+    color: var(--folio-muted);
+}
+
+.folio-acc-sub + .folio-chips {
+    margin-top: -2px;
+    padding-top: 6px;
+}
+
+.folio-sheet .folio-add-form {
+    gap: 8px;
+}
+
+.folio-sheet .folio-add-form .folio-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-left: 0;
+    background: transparent !important;
+    outline: none;
+}
+
+.folio-sheet .folio-add-form:has(.folio-input:focus-visible) {
+    box-shadow: inset 0 0 0 2px var(--folio-accent);
+}
+
+.folio-sheet .folio-add-form .folio-btn {
+    min-height: 40px;
+    border-radius: var(--folio-radius-s);
+}
+
+.folio-tag-picked:not(:empty) {
+    margin-top: 26px;
+}
+
 /* ---------- 标签片 ---------- */
 
 .folio-chips {
@@ -663,6 +795,14 @@ dialog.folio-sheet::backdrop {
     font-size: 0.94em;
     cursor: pointer;
     text-align: left;
+}
+
+.folio-sheet .folio-chip.is-add {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--folio-accent);
+    font-weight: 600;
 }
 
 .folio-sheet .folio-chip[aria-pressed="true"] {
@@ -756,12 +896,34 @@ dialog.folio-sheet::backdrop {
     }
 }
 
-/* ---------- 酒馆扩展设置页里的入口 ---------- */
+/* ---------- 指示器的层次与文字变色 ---------- */
 
-.folio-drawer-entry {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 6px 0;
+/* 步骤条里指示器盖在短横线上面；分段选择里指示器垫在文字下面 */
+.folio-steps > .folio-ind {
+    z-index: 1;
+}
+
+.folio-sheet .folio-seg-item {
+    transition: transform var(--folio-release-ms) var(--folio-spring-release), color var(--folio-exit-ms) ease-out;
+}
+
+.folio-sheet .folio-seg-item:active {
+    transition: transform var(--folio-press-ms) ease-out, color var(--folio-exit-ms) ease-out;
+}
+
+/* 宿主对各类元素单独设了文字阴影，这里统一去掉 */
+.folio-sheet,
+.folio-sheet * {
+    text-shadow: none !important;
+}
+
+/* 多行输入框随内容增高，不显示拖拽角 */
+.folio-sheet .folio-input.is-area {
+    resize: none;
+    field-sizing: content;
+    max-height: 40vh;
+}
+
+.folio-sheet .folio-row.is-field.is-bare .folio-input.is-area {
+    min-height: 7.5em;
 }

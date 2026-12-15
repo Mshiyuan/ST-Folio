@@ -1,14 +1,25 @@
 // 界面实测的公共部分：启动浏览器、打开酒馆、准备测试角色。
 // 依赖本机已有的 playwright-core（路径用环境变量 FOLIO_PW 指定，默认取 D:\动效优化\tests）。
 import { createRequire } from 'node:module';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 
-const pwBase = process.env.FOLIO_PW || 'D:/动效优化/tests/';
+const pwBase = process.env.FOLIO_PW || ['D:/书摘/tests/', 'D:/动效优化/tests/'].find((p) => existsSync(path.join(p, 'node_modules/playwright-core'))) || 'D:/书摘/tests/';
 const require = createRequire(path.join(pwBase, 'x.js'));
 export const { chromium } = require('playwright-core');
 
-export const BASE = process.env.FOLIO_ST || 'http://127.0.0.1:8001/';
+// 端口和基本认证从酒馆的 config.yaml 读（目录用 FOLIO_ST_DIR 指定），账号密码不输出
+const stConfig = (() => {
+    try {
+        const text = readFileSync(path.join(process.env.FOLIO_ST_DIR || 'D:/SillyTavern', 'config.yaml'), 'utf8');
+        const top = (key) => (text.match(new RegExp(`^${key}:\\s*(.*)$`, 'm'))?.[1] || '').trim().replace(/^['"]|['"]$/g, '');
+        const block = text.match(/^basicAuthUser:\s*\n((?:[ \t]+.*\n?)+)/m)?.[1] || '';
+        const sub = (key) => (block.match(new RegExp(`^\\s+${key}:\\s*(.*)$`, 'm'))?.[1] || '').trim().replace(/^['"]|['"]$/g, '');
+        return { port: top('port') || '8000', auth: top('basicAuthMode') === 'true' ? { username: sub('username'), password: sub('password') } : null };
+    } catch { return { port: '8000', auth: null }; }
+})();
+
+export const BASE = process.env.FOLIO_ST || `http://127.0.0.1:${stConfig.port}/`;
 export const OUT = process.env.FOLIO_OUT || path.join(process.env.TEMP || '.', 'folio-shots');
 mkdirSync(OUT, { recursive: true });
 
@@ -16,9 +27,10 @@ export const TEST_CHAR = 'Folio测试角色';
 
 export async function launch({ mobile = false, reducedMotion = false } = {}) {
     const browser = await chromium.launch({ headless: true, channel: process.env.FOLIO_CHANNEL || 'msedge' });
+    const common = { reducedMotion: reducedMotion ? 'reduce' : 'no-preference', ...(stConfig.auth ? { httpCredentials: stConfig.auth } : {}) };
     const context = await browser.newContext(mobile
-        ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, reducedMotion: reducedMotion ? 'reduce' : 'no-preference' }
-        : { viewport: { width: 1280, height: 860 }, reducedMotion: reducedMotion ? 'reduce' : 'no-preference' });
+        ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, ...common }
+        : { viewport: { width: 1280, height: 860 }, ...common });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));

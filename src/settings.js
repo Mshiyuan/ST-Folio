@@ -26,6 +26,7 @@ export function defaultSettings() {
         endMarker: { type: 'fin', custom: '' }, // fin | zh | custom
         achievementSound: true,
         customTags: {},           // 用户新增的标签：{ 组名: [标签名] }
+        ui: { pageMotion: 'slide' }, // 页面切换：slide=平滑滑动, spring=依次弹入
     };
 }
 
